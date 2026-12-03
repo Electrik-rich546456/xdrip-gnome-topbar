@@ -122,6 +122,7 @@ The Settings window is available from the tray or widget menu.
 - **Sync key:** paste the key, load a QR screenshot, or remove the saved key.
 - **Active:** off by default (passive), so the app only listens and sends nothing. When on, the app shows up in xDrip+'s **System status › Followers** list under the name you set, `gnome_info_collector` by default.
 - **When active: fetch missed readings** (off by default): after a restart, or when readings have stopped arriving for over 10 minutes, the app asks the phone for what it missed, up to the last 24 hours. The phone needs **Be master for followers** turned on. It sends the readings the way it does for follower phones: encrypted with a one-off key, through xDrip+'s own server.
+- **Importing your phone's history:** in xDrip+ on the phone, use **Export Database** (Settings › Data Source / Import-Export; it may be under *Less common settings*). Copy the `.zip` to the PC, then run `python xdrip_db_import.py export….zip`. The script is in the `collector` folder of this repository; it needs Python 3. It adds every reading, treatment and finger-stick to `archive\YYYY-MM.jsonl` in the data folder, skipping anything already there. Restart the tray app afterwards and the graph fills any gaps in the last 48 hours.
 - **The dot at the top of the graph** shows the connection: green connected, amber connecting, red a problem. Click it for the details.
 - **Data folder:** where your readings are kept.
 - **Start with Windows:** starts the app when you log in.

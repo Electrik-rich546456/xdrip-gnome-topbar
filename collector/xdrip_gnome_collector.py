@@ -431,6 +431,44 @@ class Archive:
         return sum(len(v) for v in out.values())
 
 
+def read_archive(folder, since_ms=0, until_ms=None):
+    """Everything in <folder>/archive/*.jsonl from since_ms on: (readings, treatments, bloodtests) as
+    dicts keyed like the Store's.  Later lines win (edits); deleted treatments are left out."""
+    readings, treatments, tests = {}, {}, {}
+    d = os.path.join(folder, "archive")
+    try:
+        names = sorted(f for f in os.listdir(d) if f.endswith(".jsonl"))
+    except OSError:
+        return readings, treatments, tests
+    first_month = time.strftime("%Y-%m", time.localtime(since_ms / 1000.0)) if since_ms else ""
+    for name in names:
+        if name[:7] < first_month:
+            continue
+        try:
+            fh = open(os.path.join(d, name), encoding="utf-8")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                try:
+                    o = json.loads(line)
+                    kind = o.pop("type")
+                    t = int(o.get("t", 0))
+                except (ValueError, KeyError, AttributeError, TypeError):
+                    continue
+                if t < since_ms or (until_ms is not None and t > until_ms):
+                    continue
+                if kind == "reading" and "mgdl" in o:
+                    readings[t] = o
+                elif kind == "bloodtest" and "mgdl" in o:
+                    tests[t] = o
+                elif kind == "treatment" and o.get("id"):
+                    treatments[o["id"]] = o
+                elif kind == "treatment-deleted" and o.get("id"):
+                    treatments.pop(o["id"], None)
+    return readings, treatments, tests
+
+
 class Store:
     def __init__(self, folder, active, name, now=time.time, source="xdrip-cloud", archive=None):
         self.folder = folder
@@ -444,6 +482,7 @@ class Store:
                        "started_ms": self._now_ms(), "last_message_ms": None, "pid": os.getpid(),
                        "problem": None}
         self._load()
+        self._load_archive()
         self.save()
 
     def _now_ms(self):
@@ -464,6 +503,17 @@ class Store:
         for b in doc.get("bloodtests", []):
             if isinstance(b, dict) and "t" in b:
                 self.bloodtests[int(b["t"])] = b
+
+    def _load_archive(self):
+        """Fill gaps in the last 48 h from the archive (readings imported from the phone's database,
+        or kept while this collector wasn't running).  What history.json has is kept as it is."""
+        readings, treatments, tests = read_archive(self.folder, self._now_ms() - KEEP_MS, self._now_ms() + 600000)
+        for t, r in readings.items():
+            self.readings.setdefault(t, r)
+        for t, b in tests.items():
+            self.bloodtests.setdefault(t, b)
+        for tid, tr in treatments.items():
+            self.treatments.setdefault(tid, tr)
 
     def _prune(self):
         cut = self._now_ms() - KEEP_MS
