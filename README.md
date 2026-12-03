@@ -121,6 +121,8 @@ The Settings window is available from the tray or widget menu.
 - **Read readings from:** xDrip+ Cloud Sync or Nightscout. Each one shows its own settings below the choice.
 - **Sync key:** paste the key, load a QR screenshot, or remove the saved key.
 - **Active:** off by default (passive), so the app only listens and sends nothing. When on, the app shows up in xDrip+'s **System status › Followers** list under the name you set, `gnome_info_collector` by default.
+- **When active: fetch missed readings** (off by default): after a restart, or when readings have stopped arriving for over 10 minutes, the app asks the phone for what it missed, up to the last 24 hours. The phone needs **Be master for followers** turned on. It sends the readings the way it does for follower phones: encrypted with a one-off key, through xDrip+'s own server.
+- **The dot at the top of the graph** shows the connection: green connected, amber connecting, red a problem. Click it for the details.
 - **Data folder:** where your readings are kept.
 - **Start with Windows:** starts the app when you log in.
 

@@ -20,7 +20,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {
     arrowFor, mmolOf, rangeOf, dataDir, graphOptions, readJsonAsync, drawGraph, fmtMinutesAgo, fmtTime12,
-    zoomView, panView, fmtGlucose, panViewPixels, hitTest,
+    zoomView, panView, fmtGlucose, panViewPixels, hitTest, statusInfo,
 } from './common.js';
 import {lookupKey, lookupNsSecret} from './secret.js';
 
@@ -73,8 +73,11 @@ class Collector {
             const argv = [s.get_string('python') || 'python3', '-u', script, '--data-dir', dir, '--key-stdin'];
             if (s.get_string('data-source') === 'nightscout')
                 argv.push('--source', 'nightscout', '--ns-url', s.get_string('nightscout-url').trim());
-            else if (s.get_boolean('active'))
+            else if (s.get_boolean('active')) {
                 argv.push('--active', '--name', s.get_string('rollcall-name') || 'gnome_info_collector');
+                if (s.get_boolean('request-backfill'))
+                    argv.push('--backfill');
+            }
             if (s.get_boolean('keep-all-history'))
                 argv.push('--archive');
 
@@ -186,7 +189,8 @@ class XdripIndicator extends PanelMenu.Button {
             this._loadLatest();
             this._collector.restart();
         });
-        on(['active', 'rollcall-name', 'key-stamp', 'python', 'data-source', 'nightscout-url', 'keep-all-history'],
+        on(['active', 'rollcall-name', 'key-stamp', 'python', 'data-source', 'nightscout-url', 'keep-all-history',
+            'request-backfill'],
             () => this._collector.restart());
         on(['low-mmol', 'high-mmol', 'value-color-low', 'value-color-in', 'value-color-high',
             'arrow-color-low', 'arrow-color-in', 'arrow-color-high', 'arrow-same-as-value',
@@ -241,7 +245,8 @@ class XdripIndicator extends PanelMenu.Button {
             const [w, h] = area.get_surface_size();
             try {
                 const res = drawGraph(cr, w, h, this._history,
-                    {...graphOptions(this._settings), selected: this._selected}, Date.now(), this._view);
+                    {...graphOptions(this._settings), selected: this._selected, status: this._status},
+                    Date.now(), this._view);
                 this._targets = res.targets;
             } catch (e) {
                 logError(e, 'xdrip-topbar: graph');
@@ -292,20 +297,16 @@ class XdripIndicator extends PanelMenu.Button {
         col.add_child(this._area);
 
         const row = new St.BoxLayout({x_expand: true});
-        // details of a clicked item: its own line under the status line; it wraps to the graph's width
-        // (natural width 1) so a long label never makes the dropdown wider
+        // details of a clicked item (status is the dot at the top of the graph now); it wraps to the
+        // graph's width (natural width 1) so a long label never makes the dropdown wider
         this._eventLabel = new St.Label({
-            text: '', visible: false, x_expand: true, natural_width: 1,
+            text: '', x_expand: true, natural_width: 1, y_align: Clutter.ActorAlign.CENTER,
             style: 'font-size: 0.85em; font-weight: bold; padding-top: 3px;',
         });
         this._eventLabel.clutter_text.line_wrap = true;
         this._eventLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         this._eventLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-        this._statusLabel = new St.Label({
-            text: '', x_expand: true, y_align: Clutter.ActorAlign.CENTER,
-            style: 'font-size: 0.85em; color: #aaaaaa; padding-top: 4px;',
-        });
-        row.add_child(this._statusLabel);
+        row.add_child(this._eventLabel);
 
         // resize grip (bottom-right corner): drag to resize, size is saved
         this._grip = new St.Label({
@@ -317,7 +318,6 @@ class XdripIndicator extends PanelMenu.Button {
         this._grip.connect('button-release-event', () => this._gripRelease());
         row.add_child(this._grip);
         col.add_child(row);
-        col.add_child(this._eventLabel);
         item.add_child(col);
         this.menu.addMenuItem(item);
 
@@ -380,8 +380,8 @@ class XdripIndicator extends PanelMenu.Button {
 
     _showEvent() {
         const inStatus = this._settings.get_string('graph-event-info') === 'status';
-        this._eventLabel.text = this._selectedLabel ?? '';
-        this._eventLabel.visible = inStatus && !!this._selectedLabel;
+        // stays in place when empty, so the resize grip keeps to the right
+        this._eventLabel.text = inStatus ? this._selectedLabel ?? '' : '';
     }
 
     _setView(view) {
@@ -545,26 +545,13 @@ class XdripIndicator extends PanelMenu.Button {
     }
 
     _updateStatus() {
-        if (!this._statusLabel)
-            return;
-        const parts = [];
         const c = this._collector;
-        const st = this._latest?.status;
-        if (c?.problem) {
-            parts.push(c.problem);
-        } else if (!c?.running) {
-            parts.push('Collector starting…');
-        } else if (st && st.source === 'nightscout') {
-            parts.push(st.connected ? 'Nightscout: connected' : `Nightscout: connecting… ${st.problem ? `(${st.problem})` : ''}`);
-            if (st.last_message_ms)
-                parts.push(`last checked ${fmtTime12(st.last_message_ms)}`);
-        } else if (st) {
-            parts.push(st.connected ? 'Connected' : `Connecting… ${st.problem ? `(${st.problem})` : ''}`);
-            parts.push(st.active ? `active as ${st.name}` : 'passive');
-            if (st.last_message_ms)
-                parts.push(`last message ${fmtTime12(st.last_message_ms)}`);
+        this._status = statusInfo(this._latest?.status, c?.problem ?? null, !!c?.running);
+        if (this._selected === 'status') {                  // the clicked dot: keep its text current
+            this._selectedLabel = this._status.text;
+            this._showEvent?.();
         }
-        this._statusLabel.text = parts.join(' · ');
+        this._area?.queue_repaint();
     }
 
     destroy() {

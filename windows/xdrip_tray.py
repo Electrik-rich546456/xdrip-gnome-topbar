@@ -35,7 +35,7 @@ import xdrip_gnome_collector as col      # noqa: E402  (shared with the GNOME ex
 import graph                              # noqa: E402
 
 APP_NAME = "xDrip+ Tray"
-VERSION = "1.2.6"
+VERSION = "1.2.7"
 KEYRING_SERVICE = "xdrip-topbar"
 KEYRING_USER = "sync-key"
 KEYRING_NS_USER = "nightscout-secret"      # Nightscout access token or API secret (added in 1.1.0)
@@ -72,6 +72,7 @@ DEFAULTS = {
     "graph_line_color": "#e0e0e0",
     "graph_show_dots": False,
     "graph_gap_minutes": 15,
+    "request_backfill": False,             # active only: ask the phone for missed readings ("bfr")
     "keep_all_history": False,             # also archive/YYYY-MM.jsonl: every reading, never pruned
     "graph_fill_gaps": False,              # bridge gaps in the readings with a straight line
     "graph_gap_color": "#b05cff",
@@ -262,8 +263,12 @@ class Collector:
             del key
             with self.lock:
                 self.store = col.Store(folder, active, name, archive=self._archive(folder))
+            def newest():
+                with self.lock:
+                    return max(self.store.readings) if self.store and self.store.readings else 0
             self.follower = col.Follower(col.SERVER, col.PORT, col.get_token(folder), topic, aes_key,
-                                         self._event, self._status, passive=not active, name=name)
+                                         self._event, self._status, passive=not active, name=name,
+                                         backfill=bool(self.settings["request_backfill"]), latest_ts=newest)
         self.thread = threading.Thread(target=self.follower.run, daemon=True)
         self.thread.start()
         self.on_change()
@@ -454,6 +459,17 @@ class App:
         ac = vc if (stale or s["arrow_same_as_value"]) else s["arrow_color_" + rng]
         return {"value": graph.fmt_glucose(v, s["units"]), "arrow": graph.arrow_for(r), "mins": graph.fmt_minutes_ago(r["t"], now),
                 "value_color": vc, "arrow_color": ac, "stale": stale, "t": r["t"]}
+
+    def status_info(self):
+        """For the dot on the graph: {"state": "ok" | "wait" | "bad", "text": ...}."""
+        _, _, st = self.collector.snapshot()
+        if self.collector.problem:
+            state = "bad"
+        elif st and st.get("connected"):
+            state = "ok"
+        else:
+            state = "wait"
+        return {"state": state, "text": self.status_text()}
 
     def status_text(self):
         _, _, st = self.collector.snapshot()
@@ -771,8 +787,10 @@ class GraphWindow:
             return
         _, hist, _ = self.app.collector.snapshot()
         out = {}
-        opts = dict(self.app.settings.graph_opts(), selected=self.selected)
+        opts = dict(self.app.settings.graph_opts(), selected=self.selected, status=self.app.status_info())
         img = graph.draw_graph(w, h, hist, opts, time.time() * 1000, self.app.view, out=out)
+        if self.selected == "status":                    # the clicked dot: keep its text current
+            self.selected_label = opts["status"]["text"]
         self.targets = out.get("targets", [])
         in_status = self.app.settings["graph_event_info"] == "status"
         text = self.selected_label if in_status else ""
@@ -786,8 +804,8 @@ class GraphWindow:
         self.photo = ImageTk.PhotoImage(img)
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-        self.status.configure(text=self.app.status_text() +
-                              "    ·  wheel: zoom   drag: move in time   click: details   middle click: all 48 h")
+        self.status.configure(text="wheel: zoom   drag: move in time   click: details (the dot: connection)   "
+                                   "middle click: all 48 h")
 
     def close(self):
         try:
@@ -844,6 +862,8 @@ class SettingsWindow:
         self.name_var = tk.StringVar(value=s["rollcall_name"])
         ttk.Entry(xf, textvariable=self.name_var, width=24).grid(row=4, column=1, sticky="we")
         ttk.Button(xf, text="Apply name", command=self.apply_name).grid(row=4, column=2, sticky="e")
+        self._check(xf, "When active: fetch missed readings from the phone (up to 24 h; needs "
+                        "\"Be master for followers\" on the phone)", "request_backfill", 5, restart=True)
 
         # Nightscout
         nf = self.ns_frame = ttk.LabelFrame(c, text="Nightscout", padding=8)

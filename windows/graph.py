@@ -497,6 +497,7 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
 
     # header
     head_y = S(fs * 1.0)
+    left_end = left
     if allr:
         last = allr[-1]
         v = mmol_of(last)
@@ -507,12 +508,25 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
         draw_text_lm(dr, left, head_y, head, S(fs), hex_rgb(colors[range_of(v, low, high)]))
         x2 = left + text_width(dr, head, S(fs)) + S(fs)
         dr.text((x2, head_y), "at %s" % fmt_time12(last["t"]), font=f_main, fill=(255, 255, 255, 153), anchor="lm")
+        left_end = x2 + dr.textlength("at %s" % fmt_time12(last["t"]), font=f_main)
     else:
         dr.text(((left + right) / 2, (top + bottom) / 2), "No readings in the last 48 hours yet",
                 font=f_main, fill=(255, 255, 255, 153), anchor="mm")
     where = " to %s" % fmt_time12(t_end) if v0["offset_ms"] > 60000 else ""
-    dr.text((S(w - pad_r), head_y), "%s%s · %s" % (_fmt_span(v0["span_hours"]), where, unit_label(units)),
-            font=f_main, fill=(255, 255, 255, 115), anchor="rm")
+    span_text = "%s%s · %s" % (_fmt_span(v0["span_hours"]), where, unit_label(units))
+    dr.text((S(w - pad_r), head_y), span_text, font=f_main, fill=(255, 255, 255, 115), anchor="rm")
+
+    # collector status: a dot centred between the value and the time span; green connected,
+    # amber connecting / starting, red a problem.  Click it for the details.
+    st = opts.get("status")
+    if st:
+        right_start = S(w - pad_r) - dr.textlength(span_text, font=f_main)
+        r = max(S(3), S(fs * 0.32))
+        cx = max(left_end + r + S(4), min(right_start - r - S(4), (left_end + right_start) / 2))
+        cy = head_y
+        dr.ellipse([cx - r, cy - r, cx + r, cy + r],
+                   fill={"ok": (46, 160, 67), "wait": (240, 160, 32), "bad": (224, 69, 69)}.get(st["state"], (136, 136, 136)))
+        targets.append({"kind": "status", "key": "status", "x": cx / SS, "y": cy / SS, "label": st["text"]})
 
     # the item that was clicked: a ring around it, and its details in a small popup next to it
     sel = next((t for t in targets if t["key"] == opts.get("selected")), None)
