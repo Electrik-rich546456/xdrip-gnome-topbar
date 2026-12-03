@@ -81,6 +81,11 @@ The key is saved in GNOME Keyring and is never shown again. Anyone with your key
   - It also exits on its own if GNOME Shell goes away.
 - **Passive by default.** The collector only listens. Switch on *Active* if you want it to appear in xDrip+'s followers list. It uses the name you set, `gnome_info_collector` by default.
 - **Fetch missed readings** (Settings › Collector, active mode only, off by default): after a restart, or when readings have stopped arriving for over 10 minutes, the collector asks the phone for what it missed, up to the last 24 hours. The phone needs **Be master for followers** turned on. It sends them the way it does for follower phones: encrypted with a one-off key, through xDrip+'s own server.
+- **Importing your phone's history:** in xDrip+ on the phone, use **Export Database** (Settings › Data Source / Import-Export; it may be under *Less common settings*). Copy the `.zip` to the computer and run:
+  ```
+  python3 ~/.local/share/gnome-shell/extensions/xdrip-topbar@local/collector/xdrip_db_import.py ~/Downloads/export….zip
+  ```
+  It adds every reading, treatment and finger-stick to the archive (`archive/YYYY-MM.jsonl` in the data folder), skipping anything already there, so it's safe to run again. Then it restarts the collector, which fills any gaps in the graph's last 48 hours from the archive. Use `--dry-run` to see what it would add first.
 - **The dot at the top of the graph** shows the connection: green connected, amber connecting, red a problem. Click it for the details.
 - **Sync key.** It is stored in GNOME Keyring. The extension passes it to the collector through stdin, so it never appears on a command line or in a file.
 - **Data folder** (chosen in Settings, default `~/.local/share/xdrip-topbar`):

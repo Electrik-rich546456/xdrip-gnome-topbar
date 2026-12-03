@@ -30,11 +30,12 @@ fi
 
 mkdir -p "$DEST"
 cp -r "$SRC"/metadata.json "$SRC"/*.js "$SRC"/schemas "$SRC"/collector "$DEST"/
-chmod +x "$DEST/collector/xdrip_gnome_collector.py"
+chmod +x "$DEST/collector/xdrip_gnome_collector.py" "$DEST/collector/xdrip_db_import.py"
 glib-compile-schemas "$DEST/schemas"
 
 echo "Collector self-test:"
 python3 "$DEST/collector/xdrip_gnome_collector.py" --selftest | tail -n 1
+python3 "$DEST/collector/xdrip_db_import.py" --selftest | tail -n 1
 
 echo
 echo "Installed to $DEST"
