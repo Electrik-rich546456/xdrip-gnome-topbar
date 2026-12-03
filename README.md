@@ -85,7 +85,7 @@ The key is saved in GNOME Keyring and is never shown again. Anyone with your key
   ```
   python3 ~/.local/share/gnome-shell/extensions/xdrip-topbar@local/collector/xdrip_db_import.py ~/Downloads/export….zip
   ```
-  It adds every reading, treatment and finger-stick to the archive (`archive/YYYY-MM.jsonl` in the data folder), skipping anything already there, so it's safe to run again. Then it restarts the collector, which fills any gaps in the graph's last 48 hours from the archive. Use `--dry-run` to see what it would add first.
+  It adds every reading, treatment and finger-stick to the archive (`archive/YYYY-MM.jsonl` in the data folder), skipping anything already there, so it's safe to run again. Then it restarts the collector, which fills any gaps in the graph's last 48 hours from the archive, and the graph can scroll back through all of it. Use `--dry-run` to see what it would add first.
 - **The dot at the top of the graph** shows the connection: green connected, amber connecting, red a problem. Click it for the details.
 - **Sync key.** It is stored in GNOME Keyring. The extension passes it to the collector through stdin, so it never appears on a command line or in a file.
 - **Data folder** (chosen in Settings, default `~/.local/share/xdrip-topbar`):
@@ -121,7 +121,8 @@ dconf load /org/gnome/shell/extensions/xdrip-topbar/ < ~/.local/share/xdrip-topb
 | Shift + wheel, or scrolling sideways | Moves back and forward through the 48 hours. |
 | Click and drag left or right | Moves back and forward through the 48 hours. |
 | Click a reading, insulin, carbs or finger-stick | Shows its exact time and value: in a small popup next to it, or in the line at the bottom. Choose which in **Settings › History › Details of a clicked item**. |
-| Middle click | Shows all 48 hours again. |
+| Middle click | Shows the latest 48 hours again. |
+| Older history | With an archive (**Keep every reading**, or an imported phone database), zoom out to 14 days and drag back as far as the archive goes. Older months load as you reach them. |
 | ◢ corner (dropdown) | Drag to resize. The size is remembered. |
 
 ## Privacy
