@@ -14,7 +14,7 @@ A GNOME Shell extension that shows your latest [xDrip+](https://github.com/Night
 
 > **Not a medical device.** This is a convenience display. Don't base treatment decisions on it, and rely on xDrip+ itself for alarms. Readings can be late, missing or wrong.
 
-The top bar shows `6.4 → 3m` or `115 → 3m` (mmol/L or mg/dL, trend arrow, minutes since the reading). Click it to see a 48-hour graph styled like the xDrip+ main screen: line coloured by range, the target band shaded, insulin as blue ▼ and carbs as orange ●, finger-sticks as red dots, and all times on a 12-hour clock. Turn on **Settings › History › Gaps › Fill gaps** to bridge missing readings with a straight line in a colour you choose (purple by default). Click that line to see how long the gap was.
+The top bar shows `6.4 → 3m` or `115 → 3m` (mmol/L or mg/dL, trend arrow, minutes since the reading). Click it to see a 48-hour graph styled like the xDrip+ main screen: line coloured by range, the target band shaded, insulin as blue ▼ and carbs as orange ●, finger-sticks as red dots, and all times on a 12-hour clock. Turn on **Settings › History › Gaps › Fill gaps** to bridge missing readings with a straight line in a colour you choose (purple by default). Click that line to see how long the gap was and the readings at each end.
 
 ## Install
 
@@ -85,6 +85,7 @@ The key is saved in GNOME Keyring and is never shown again. Anyone with your key
   - `latest.json`: newest reading plus collector status
   - `history.json`: rolling 48 hours of readings, treatments and finger-sticks
   - `collector.log`: output of the current run
+  - `archive/2026-12.jsonl` and so on, only with **Settings › Collector › Keep every reading** turned on: every reading, treatment (with edits and deletions) and finger-stick, one file per month, one JSON line each. These files are only ever added to, never pruned, so nothing is lost after 48 hours. Turning the setting on also saves what the last 48 hours hold right then.
   - `.collector_token`, `.collector.lock`: internal files the collector uses
 - **Treatments.** Insulin and carbs only arrive while the collector is running, at the moment you enter or edit them on the phone. Anything entered while it was off won't be in the graph.
 

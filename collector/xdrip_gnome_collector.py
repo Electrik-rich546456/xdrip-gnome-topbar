@@ -332,10 +332,101 @@ def write_json_atomic(path, doc):
         raise
 
 
+class Archive:
+    """--archive ("Keep every reading" in the settings): besides the rolling 48 h in history.json,
+    every reading, treatment and finger-stick also goes into monthly files that are only ever
+    appended to and never pruned:  <data folder>/archive/2026-12.jsonl  (month in local time).
+    One JSON object per line, in the order things arrived (sort by "t" when reading):
+        {"type": "reading",   "t": ms, "mgdl": .., "mmol": .., "slope": .., "trend": ".."}
+        {"type": "bloodtest", "t": ms, "mgdl": .., "mmol": ..}
+        {"type": "treatment", "id": "..", "t": ms, "insulin": .., "carbs": .., ...}  (an edit = a newer line, same id)
+        {"type": "treatment-deleted", "id": "..", "t": ms, "deleted_ms": ms}
+    Appending is cheap (nothing is rewritten) and a power cut can at worst cut the last line short;
+    readers skip lines that aren't valid JSON.  Switching it on also archives what history.json holds."""
+
+    def __init__(self, folder, now=time.time):
+        self.dir = os.path.join(folder, "archive")
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        self.now = now
+        self.readings, self.bloodtests, self.treatments = set(), set(), {}
+        self.loaded = set()
+
+    @staticmethod
+    def month(t_ms):
+        return time.strftime("%Y-%m", time.localtime(t_ms / 1000.0))
+
+    def path(self, ym):
+        return os.path.join(self.dir, ym + ".jsonl")
+
+    def _load(self, ym):
+        if ym in self.loaded:
+            return
+        self.loaded.add(ym)
+        try:
+            with open(self.path(ym), encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        o = json.loads(line)
+                        kind = o.pop("type")
+                    except (ValueError, KeyError, AttributeError):
+                        continue                    # e.g. a line cut short by a power cut
+                    if kind == "reading" and "t" in o:
+                        self.readings.add(int(o["t"]))
+                    elif kind == "bloodtest" and "t" in o:
+                        self.bloodtests.add(int(o["t"]))
+                    elif kind == "treatment" and o.get("id"):
+                        self.treatments[o["id"]] = o
+                    elif kind == "treatment-deleted" and o.get("id"):
+                        self.treatments[o["id"]] = None
+        except OSError:
+            pass
+
+    def sync(self, store, cut_ms):
+        """Append whatever the store holds that the archive doesn't have yet."""
+        out = {}
+
+        def add(t, rec):
+            out.setdefault(self.month(t), []).append(json.dumps(rec, separators=(",", ":"), sort_keys=True))
+
+        for d, seen, kind in ((store.readings, self.readings, "reading"),
+                              (store.bloodtests, self.bloodtests, "bloodtest")):
+            for t, r in d.items():
+                self._load(self.month(t))
+                if int(t) not in seen:
+                    seen.add(int(t))
+                    add(t, dict(r, type=kind))
+        for tid, tr in store.treatments.items():
+            self._load(self.month(tr["t"]))
+            if self.treatments.get(tid) != tr:
+                self.treatments[tid] = dict(tr)
+                add(tr["t"], dict(tr, type="treatment"))
+        for tid, old in list(self.treatments.items()):
+            # gone from the store while still inside the 48 h window = deleted on the phone / site
+            if old is not None and tid not in store.treatments and old.get("t", 0) >= cut_ms:
+                self.treatments[tid] = None
+                add(old["t"], {"type": "treatment-deleted", "id": tid, "t": old["t"],
+                               "deleted_ms": int(self.now() * 1000)})
+        for ym, lines in out.items():
+            path = self.path(ym)
+            start = ""
+            try:                                    # a power cut may have left the last line unfinished
+                with open(path, "rb") as fh:
+                    fh.seek(-1, os.SEEK_END)
+                    start = "" if fh.read(1) == b"\n" else "\n"
+            except OSError:
+                pass
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(start + "\n".join(lines) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        return sum(len(v) for v in out.values())
+
+
 class Store:
-    def __init__(self, folder, active, name, now=time.time, source="xdrip-cloud"):
+    def __init__(self, folder, active, name, now=time.time, source="xdrip-cloud", archive=None):
         self.folder = folder
         self.now = now
+        self.archive = archive
         self.latest_path = os.path.join(folder, "latest.json")
         self.history_path = os.path.join(folder, "history.json")
         self.readings, self.treatments, self.bloodtests = {}, {}, {}
@@ -367,6 +458,11 @@ class Store:
 
     def _prune(self):
         cut = self._now_ms() - KEEP_MS
+        if self.archive is not None:
+            try:
+                self.archive.sync(self, cut)
+            except OSError as e:
+                log("could not write the archive: %s" % e)
         for d in (self.readings, self.bloodtests):
             for k in [k for k, v in d.items() if v["t"] < cut]:
                 del d[k]
@@ -832,6 +928,9 @@ def main():
     ap.add_argument("--name", default=DEFAULT_NAME, help="roll-call name when --active (default %(default)s)")
     ap.add_argument("--server", default=SERVER)
     ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--archive", action="store_true",
+                    help="also keep every reading, treatment and finger-stick in <data-dir>/archive/YYYY-MM.jsonl "
+                         "(appended, never pruned)")
     ap.add_argument("--no-parent-watch", action="store_true", help="keep running if the parent exits")
     ap.add_argument("--selftest", action="store_true", help="offline test, then exit")
     ap.add_argument("--hold-lock", help=argparse.SUPPRESS)          # used by the self test only
@@ -863,6 +962,9 @@ def main():
 
     lock_ = threading.Lock()
     store_box = []
+    archive = Archive(folder) if args.archive else None
+    if archive:
+        log("keeping every reading in %s" % archive.dir)
 
     def on_event(ev):
         with lock_:
@@ -887,7 +989,7 @@ def main():
 
     if args.source == "nightscout":
         log("data folder %s  source Nightscout" % folder)
-        store = Store(folder, False, None, source="nightscout")
+        store = Store(folder, False, None, source="nightscout", archive=archive)
         store_box.append(store)
         f = NightscoutFollower(args.ns_url, key, on_event, on_status, on_treatments)
         del key
@@ -896,7 +998,7 @@ def main():
         topic, aes_key = derive_keys(key)
         del key
         log("sync group id %s...  data folder %s  mode %s" % (topic[:8], folder, "active" if args.active else "passive"))
-        store = Store(folder, args.active, name)
+        store = Store(folder, args.active, name, archive=archive)
         store_box.append(store)
         f = Follower(args.server, args.port, get_token(folder), topic, aes_key, on_event, on_status,
                      passive=not args.active, name=name)
@@ -1011,6 +1113,55 @@ def ns_selftest(check):
         check(json.load(fh)["reading"]["mgdl"] == 171.0, "latest.json has the newest Nightscout reading")
 
 
+def archive_selftest(check):
+    import tempfile
+    with tempfile.TemporaryDirectory() as af:
+        def lines():
+            out = []
+            for f in sorted(os.listdir(os.path.join(af, "archive"))):
+                with open(os.path.join(af, "archive", f), encoding="utf-8") as fh:
+                    out += fh.read().splitlines()
+            return out
+        now_ms = int(time.time() * 1000)
+        old = {"t": now_ms - 50 * 3600000, "mgdl": 120.0, "mmol": 6.66, "slope": 0.0, "trend": "Flat"}
+        st = Store(af, False, None)                                   # archive off: nothing archived
+        st.readings[old["t"]] = old
+        st.readings[now_ms - 600000] = {"t": now_ms - 600000, "mgdl": 100.0, "mmol": 5.55, "slope": 0.0,
+                                         "trend": "Flat"}
+        st.save()
+        check(not os.path.exists(os.path.join(af, "archive")), "archive: off by default")
+        st = Store(af, False, None, archive=Archive(af))              # switched on: history.json archived
+        check(len(lines()) == 1 and json.loads(lines()[0])["mgdl"] == 100.0,
+              "archive: switching on keeps what history.json holds")
+        st.treatments["x1"] = {"id": "x1", "t": now_ms - 500000, "insulin": 4.0, "carbs": 0.0,
+                               "insulin_detail": "[]", "notes": ""}
+        st.bloodtests[now_ms - 400000] = {"t": now_ms - 400000, "mgdl": 108.0, "mmol": 5.99}
+        st.save()
+        st.treatments["x1"] = dict(st.treatments["x1"], insulin=5.0)
+        st.save()
+        del st.treatments["x1"]
+        st.save()
+        st.save()
+        kinds = [json.loads(x)["type"] for x in lines()]
+        check(sorted(kinds) == sorted(["reading", "treatment", "bloodtest", "treatment", "treatment-deleted"]),
+              "archive: reading, finger-stick, treatment, its edit and its deletion each appended once")
+        st.readings[now_ms - 49 * 3600000] = dict(old, t=now_ms - 49 * 3600000)
+        st.save()
+        check(len(lines()) == 6 and now_ms - 49 * 3600000 not in st.readings,
+              "archive: keeps a reading that history.json prunes")
+        Store(af, False, None, archive=Archive(af)).save()
+        check(len(lines()) == 6, "archive: a restart adds no duplicates")
+        f = os.path.join(af, "archive", sorted(os.listdir(os.path.join(af, "archive")))[-1])
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write('{"type":"reading","t":')                      # a power cut mid-line
+        st = Store(af, False, None, archive=Archive(af))
+        st.readings[now_ms - 60000] = {"t": now_ms - 60000, "mgdl": 99.0, "mmol": 5.49, "slope": 0.0, "trend": "Flat"}
+        st.save()
+        good = [x for x in lines() if x.startswith("{") and x.endswith("}")]
+        check(len(good) == 7 and json.loads(good[-1])["mgdl"] == 99.0,
+              "archive: after a line cut short by a power cut, new lines still go in whole")
+
+
 def selftest():
     sync_key = "this-is-a-test-sync-key-1234567890"
     topic, aes_key = derive_keys(sync_key)
@@ -1117,6 +1268,7 @@ def selftest():
 
     store2 = Store(folder, False, None)
     check(len(store2.readings) == 3 and len(store2.treatments) == 2, "history survives a restart")
+    archive_selftest(check)
     ns_selftest(check)
     if fcntl is None:                                    # Windows: single in-process collector, no takeover
         check(take_lock(folder, takeover=False) is not None, "data folder lock taken")
