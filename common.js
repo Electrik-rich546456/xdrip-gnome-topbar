@@ -471,7 +471,8 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
             const mx = (x1 + x2) / 2;
             targets.push({kind: 'gap', key: `g${a.t}`, x: mx, y: yAt(mx),
                 x1, y1: yAt(x1), x2, y2: yAt(x2),
-                label: `No readings for ${fmtDuration(b.t - a.t)} (${when(a.t)} – ${when(b.t)})`});
+                label: `Gap of ${fmtDuration(b.t - a.t)}, no readings:  ${when(a.t)}  ${fmtGlucose(a.v, opts.units)}` +
+                    `  →  ${when(b.t)}  ${fmtGlucose(b.v, opts.units)} ${unitLabel(opts.units)}`});
         }
         cr.restore();
     }

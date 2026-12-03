@@ -109,7 +109,7 @@ Within a few minutes, the tray icon and widget show your reading.
 |---|---|
 | Tray icon | Hover for the reading, arrow and minutes ago. **Left click** for the graph. **Right click** for the menu: graph, widget on/off, settings, data folder, quit. |
 | Widget | **Drag** to move it, and its position is remembered. **Click** for the graph. **Right click** for the menu. |
-| Graph | **Mouse wheel** zooms between 1 and 48 hours, and the zoom is remembered. **Click and drag** left or right, or use **Shift + wheel**, to move back and forward in time. **Click** a reading, insulin, carbs or finger-stick to see its exact time and value, either in a small popup next to it or in the line at the bottom (Settings › Graph). **Middle click** shows all 48 hours again. The window remembers its size and position. |
+| Graph | **Mouse wheel** zooms between 1 and 48 hours, and the zoom is remembered. **Click and drag** left or right, or use **Shift + wheel**, to move back and forward in time. **Click** a reading, insulin, carbs or finger-stick to see its exact time and value (or a purple gap line to see how long the gap was and the readings at each end), either in a small popup next to it or in the line at the bottom (Settings › Graph). **Middle click** shows all 48 hours again. The window remembers its size and position. |
 
 To keep the tray icon visible all the time, go to **Windows Settings › Personalization › Taskbar › Other system tray icons** and turn on **xDripTray**. On Windows 10 you can drag the icon out of the `^` overflow area instead.
 
@@ -148,7 +148,7 @@ The Settings window is available from the tray or widget menu.
 | What | Where |
 |---|---|
 | Settings | `%APPDATA%\xdrip-topbar\settings.json` |
-| Readings (rolling 48 h), latest reading, log | `%LOCALAPPDATA%\xdrip-topbar\`, or the folder you chose. Contains `history.json`, `latest.json` and `collector.log` |
+| Readings (rolling 48 h), latest reading, log | `%LOCALAPPDATA%\xdrip-topbar\`, or the folder you chose. Contains `history.json`, `latest.json` and `collector.log`. With **Keep every reading** ticked (Settings › Collector), also `archive\YYYY-MM.jsonl`: every reading, treatment and finger-stick, one file per month, only ever added to |
 | Sync key, Nightscout token | Windows Credential Manager › Windows Credentials › `xdrip-topbar` |
 
 **Updating:** quit the app from the tray menu, replace `xDripTray.exe` with the new one, and start it again. Your settings, key and readings are kept.

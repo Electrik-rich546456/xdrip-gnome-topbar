@@ -403,7 +403,10 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
             mx = (x1 + x2) / 2
             targets.append({"kind": "gap", "key": "g%d" % ta, "x": mx / SS, "y": y_at(mx) / SS,
                             "x1": x1 / SS, "y1": y_at(x1) / SS, "x2": x2 / SS, "y2": y_at(x2) / SS,
-                            "label": "No readings for %s (%s – %s)" % (fmt_duration(tb - ta), when(ta), when(tb))})
+                            "label": "Gap of %s, no readings:  %s  %s  →  %s  %s %s" % (
+                                fmt_duration(tb - ta), when(ta), fmt_glucose(mmol_of(raw_runs[i - 1][-1]), opts.get("units")),
+                                when(tb), fmt_glucose(mmol_of(raw_runs[i][0]), opts.get("units")),
+                                unit_label(opts.get("units")))})
         box = (int(left), 0, int(right), H)
         img.paste(hex_rgb(opts.get("gap_color") or "#b05cff")[:3], box, gmask.crop(box))
     for r in visible:

@@ -74,6 +74,8 @@ class Collector {
                 argv.push('--source', 'nightscout', '--ns-url', s.get_string('nightscout-url').trim());
             else if (s.get_boolean('active'))
                 argv.push('--active', '--name', s.get_string('rollcall-name') || 'gnome_info_collector');
+            if (s.get_boolean('keep-all-history'))
+                argv.push('--archive');
 
             const launcher = new Gio.SubprocessLauncher({
                 flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDERR_MERGE,
@@ -183,7 +185,7 @@ class XdripIndicator extends PanelMenu.Button {
             this._loadLatest();
             this._collector.restart();
         });
-        on(['active', 'rollcall-name', 'key-stamp', 'python', 'data-source', 'nightscout-url'],
+        on(['active', 'rollcall-name', 'key-stamp', 'python', 'data-source', 'nightscout-url', 'keep-all-history'],
             () => this._collector.restart());
         on(['low-mmol', 'high-mmol', 'value-color-low', 'value-color-in', 'value-color-high',
             'arrow-color-low', 'arrow-color-in', 'arrow-color-high', 'arrow-same-as-value',

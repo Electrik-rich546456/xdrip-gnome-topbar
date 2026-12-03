@@ -35,7 +35,7 @@ import xdrip_gnome_collector as col      # noqa: E402  (shared with the GNOME ex
 import graph                              # noqa: E402
 
 APP_NAME = "xDrip+ Tray"
-VERSION = "1.2.3"
+VERSION = "1.2.4"
 KEYRING_SERVICE = "xdrip-topbar"
 KEYRING_USER = "sync-key"
 KEYRING_NS_USER = "nightscout-secret"      # Nightscout access token or API secret (added in 1.1.0)
@@ -72,6 +72,7 @@ DEFAULTS = {
     "graph_line_color": "#e0e0e0",
     "graph_show_dots": False,
     "graph_gap_minutes": 15,
+    "keep_all_history": False,             # also archive/YYYY-MM.jsonl: every reading, never pruned
     "graph_fill_gaps": False,              # bridge gaps in the readings with a straight line
     "graph_gap_color": "#b05cff",
     "graph_hours": 48.0,
@@ -251,7 +252,7 @@ class Collector:
         self.problem = None
         if nightscout:
             with self.lock:
-                self.store = col.Store(folder, False, None, source="nightscout")
+                self.store = col.Store(folder, False, None, source="nightscout", archive=self._archive(folder))
             self.follower = col.NightscoutFollower(url, get_ns_secret() or "", self._event, self._status,
                                                    self._treatments)
         else:
@@ -260,7 +261,7 @@ class Collector:
             topic, aes_key = col.derive_keys(key)
             del key
             with self.lock:
-                self.store = col.Store(folder, active, name)
+                self.store = col.Store(folder, active, name, archive=self._archive(folder))
             self.follower = col.Follower(col.SERVER, col.PORT, col.get_token(folder), topic, aes_key,
                                          self._event, self._status, passive=not active, name=name)
         self.thread = threading.Thread(target=self.follower.run, daemon=True)
@@ -288,6 +289,16 @@ class Collector:
                     self.store.set_status(connected=False, problem="stopped")
                 except Exception:
                     pass
+
+    def _archive(self, folder):
+        """"Keep every reading": monthly archive files in the data folder (only appended to)."""
+        if not self.settings["keep_all_history"]:
+            return None
+        try:
+            return col.Archive(folder)
+        except OSError as e:
+            print("could not open the archive folder: %s" % e)
+            return None
 
     def restart(self):
         self.stop()
@@ -853,11 +864,13 @@ class SettingsWindow:
         self.dir_label.grid(row=10, column=0, sticky="w")
         ttk.Button(c, text="Change…", command=self.choose_dir).grid(row=10, column=1)
         ttk.Button(c, text="Open", command=app.open_data_folder).grid(row=10, column=2)
-        ttk.Separator(c).grid(row=11, column=0, columnspan=3, sticky="we", pady=8)
-        self._check(c, "Start with Windows", "start_with_windows", 12,
+        self._check(c, "Keep every reading (monthly files in the archive folder, never deleted)",
+                    "keep_all_history", 11, restart=True)
+        ttk.Separator(c).grid(row=12, column=0, columnspan=3, sticky="we", pady=8)
+        self._check(c, "Start with Windows", "start_with_windows", 13,
                     after=lambda v: set_start_with_windows(v))
         self.status = ttk.Label(c, text=app.status_text(), foreground="#555", wraplength=460)
-        self.status.grid(row=13, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.status.grid(row=14, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         # ---------------- display
         d = ttk.Frame(nb, padding=10)

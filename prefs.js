@@ -296,6 +296,15 @@ export default class XdripTopbarPrefs extends ExtensionPreferences {
             dirRow.subtitle = dataDir(s);
         });
         dirGroup.add(dirRow);
+        const keepAll = new Adw.SwitchRow({
+            title: 'Keep every reading',
+            subtitle: 'Also saves every reading, treatment and finger-stick to monthly files in the ' +
+                'archive folder inside the data folder (archive/2026-12.jsonl …). They are only ever added ' +
+                'to, never deleted, so nothing is lost after 48 hours. Turning it on also keeps what the ' +
+                'last 48 hours hold right now. The graph still shows 48 hours.',
+        });
+        s.bind('keep-all-history', keepAll, 'active', Gio.SettingsBindFlags.DEFAULT);
+        dirGroup.add(keepAll);
         page.add(dirGroup);
 
         // --- advanced
