@@ -35,7 +35,7 @@ import xdrip_gnome_collector as col      # noqa: E402  (shared with the GNOME ex
 import graph                              # noqa: E402
 
 APP_NAME = "xDrip+ Tray"
-VERSION = "1.2.5"
+VERSION = "1.2.6"
 KEYRING_SERVICE = "xdrip-topbar"
 KEYRING_USER = "sync-key"
 KEYRING_NS_USER = "nightscout-secret"      # Nightscout access token or API secret (added in 1.1.0)
@@ -688,10 +688,12 @@ class GraphWindow:
         self.canvas.pack(fill="both", expand=True)
         bottom = tk.Frame(self.top, bg="#1c1c1f")
         bottom.pack(fill="x", padx=6, pady=(0, 3))
-        self.event = tk.Label(bottom, text="", bg="#1c1c1f", fg="#ffffff", anchor="w", font=("Segoe UI", 9, "bold"))
-        self.event.pack(side="left", padx=(0, 12))
         self.status = tk.Label(bottom, text="", bg="#1c1c1f", fg="#999999", anchor="w", font=("Segoe UI", 9))
         self.status.pack(side="left", fill="x")
+        # details of a clicked item: its own line under the status line, wrapped to the window width
+        self.event = tk.Label(self.top, text="", bg="#1c1c1f", fg="#ffffff", anchor="w", justify="left",
+                              font=("Segoe UI", 9, "bold"))
+        self._event_shown = False
         self.targets = []
         self.selected = None
         self.selected_label = ""
@@ -773,7 +775,14 @@ class GraphWindow:
         img = graph.draw_graph(w, h, hist, opts, time.time() * 1000, self.app.view, out=out)
         self.targets = out.get("targets", [])
         in_status = self.app.settings["graph_event_info"] == "status"
-        self.event.configure(text=self.selected_label if in_status else "")
+        text = self.selected_label if in_status else ""
+        self.event.configure(text=text, wraplength=max(200, w - 12))
+        if bool(text) != self._event_shown:
+            self._event_shown = bool(text)
+            if text:
+                self.event.pack(fill="x", padx=6, pady=(0, 4))
+            else:
+                self.event.pack_forget()
         self.photo = ImageTk.PhotoImage(img)
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")

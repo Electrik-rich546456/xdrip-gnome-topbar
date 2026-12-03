@@ -11,6 +11,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
@@ -291,11 +292,15 @@ class XdripIndicator extends PanelMenu.Button {
         col.add_child(this._area);
 
         const row = new St.BoxLayout({x_expand: true});
+        // details of a clicked item: its own line under the status line; it wraps to the graph's width
+        // (natural width 1) so a long label never makes the dropdown wider
         this._eventLabel = new St.Label({
-            text: '', y_align: Clutter.ActorAlign.CENTER, visible: false,
-            style: 'font-size: 0.85em; font-weight: bold; padding-top: 4px; padding-right: 12px;',
+            text: '', visible: false, x_expand: true, natural_width: 1,
+            style: 'font-size: 0.85em; font-weight: bold; padding-top: 3px;',
         });
-        row.add_child(this._eventLabel);
+        this._eventLabel.clutter_text.line_wrap = true;
+        this._eventLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        this._eventLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         this._statusLabel = new St.Label({
             text: '', x_expand: true, y_align: Clutter.ActorAlign.CENTER,
             style: 'font-size: 0.85em; color: #aaaaaa; padding-top: 4px;',
@@ -312,6 +317,7 @@ class XdripIndicator extends PanelMenu.Button {
         this._grip.connect('button-release-event', () => this._gripRelease());
         row.add_child(this._grip);
         col.add_child(row);
+        col.add_child(this._eventLabel);
         item.add_child(col);
         this.menu.addMenuItem(item);
 

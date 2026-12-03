@@ -7,6 +7,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import Gdk from 'gi://Gdk?version=4.0';
+import Pango from 'gi://Pango';
 
 import {SCHEMA_ID, dataDir, graphOptions, readJsonAsync, drawGraph, zoomView, panView, panViewPixels, hitTest}
     from './common.js';
@@ -54,8 +55,10 @@ app.connect('activate', () => {
         }
     });
     // bottom line: details of the clicked item, when "show in the status line" is chosen
+    // wraps instead of widening the window (small natural width, takes the window's width)
     const eventLabel = new Gtk.Label({xalign: 0, margin_start: 8, margin_end: 8, margin_top: 3, margin_bottom: 4,
-        css_classes: ['caption-heading'], visible: false});
+        css_classes: ['caption-heading'], visible: false, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR,
+        max_width_chars: 10, hexpand: true});
     const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
     box.append(area);
     box.append(eventLabel);
