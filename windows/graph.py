@@ -203,7 +203,12 @@ def hit_test(targets, x, y):
         if t["kind"] == "gap":                   # the whole bridging line can be clicked
             d = _seg_dist(x, y, t["x1"], t["y1"], t["x2"], t["y2"]) + 2   # readings at its ends win
             if d < 10 and d < best_d:
-                best, best_d = t, d
+                # the point on the line nearest the click: its time and estimated value
+                dx, dy = t["x2"] - t["x1"], t["y2"] - t["y1"]
+                l2 = dx * dx + dy * dy
+                u = max(0.0, min(1.0, ((x - t["x1"]) * dx + (y - t["y1"]) * dy) / l2)) if l2 > 0 else 0.5
+                best = t["at"](t["time_at_x"](t["x1"] + u * dx)) if "at" in t else t
+                best_d = d
             continue
         d = math.hypot(t["x"] - x, t["y"] - y) - (0 if t["kind"] == "reading" else 6)   # markers win
         if d < (14 if t["kind"] == "reading" else 16) and d < best_d:
@@ -401,12 +406,26 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
             x1, x2 = max(ax, left), min(bx, right)
             y_at = lambda x: ay + (by - ay) * ((x - ax) / (bx - ax) if bx > ax else 0)
             mx = (x1 + x2) / 2
+            # no readings inside a gap: a point on the line is only an estimate, and its label says so
+            va, vb = mmol_of(raw_runs[i - 1][-1]), mmol_of(raw_runs[i][0])
+
+            def at(ms, ta=ta, tb=tb, va=va, vb=vb, ax=ax, ay=ay, bx=bx, by=by):
+                u = max(0.0, min(1.0, (ms - ta) / float(tb - ta))) if tb > ta else 0.0
+                t, v = ta + u * (tb - ta), va + u * (vb - va)
+                un = opts.get("units")
+                return {"kind": "gap", "key": "g%d@%d" % (ta, round(t)),
+                        "x": (ax + u * (bx - ax)) / SS, "y": (ay + u * (by - ay)) / SS,
+                        "label": "%s  ≈ %s %s  estimated, no reading (gap of %s: %s → %s)" % (
+                            when(t), fmt_glucose(v, un), unit_label(un), fmt_duration(tb - ta),
+                            fmt_glucose(va, un), fmt_glucose(vb, un))}
+
+            def time_at_x(x, ta=ta, tb=tb, ax=ax, bx=bx):     # x in output pixels
+                x *= SS
+                return ta + (x - ax) / (bx - ax) * (tb - ta) if bx > ax else ta
+
             targets.append({"kind": "gap", "key": "g%d" % ta, "x": mx / SS, "y": y_at(mx) / SS,
                             "x1": x1 / SS, "y1": y_at(x1) / SS, "x2": x2 / SS, "y2": y_at(x2) / SS,
-                            "label": "Gap of %s, no readings:  %s  %s  →  %s  %s %s" % (
-                                fmt_duration(tb - ta), when(ta), fmt_glucose(mmol_of(raw_runs[i - 1][-1]), opts.get("units")),
-                                when(tb), fmt_glucose(mmol_of(raw_runs[i][0]), opts.get("units")),
-                                unit_label(opts.get("units")))})
+                            "at": at, "time_at_x": time_at_x, "label": at(time_at_x(mx / SS))["label"]})
         box = (int(left), 0, int(right), H)
         img.paste(hex_rgb(opts.get("gap_color") or "#b05cff")[:3], box, gmask.crop(box))
     for r in visible:
@@ -497,6 +516,11 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
 
     # the item that was clicked: a ring around it, and its details in a small popup next to it
     sel = next((t for t in targets if t["key"] == opts.get("selected")), None)
+    want = opts.get("selected") or ""
+    if sel is None and want.startswith("g") and "@" in want:        # a point on a gap line
+        base, ms = want.split("@", 1)
+        g = next((t for t in targets if t["key"] == base), None)
+        sel = g["at"](float(ms)) if g else None
     if sel:
         sx, sy = S(sel["x"]), S(sel["y"])
         dr.ellipse([sx - S(7), sy - S(7), sx + S(7), sy + S(7)], outline=(255, 255, 255, 230), width=S(2))
