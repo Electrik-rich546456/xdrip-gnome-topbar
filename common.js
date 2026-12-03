@@ -322,7 +322,10 @@ export function hitTest(targets, x, y) {
         if (t.kind === 'gap') {                         // the whole bridging line can be clicked
             const d = segDist(x, y, t.x1, t.y1, t.x2, t.y2) + 2;   // readings at its ends win
             if (d < 10 && d < bestD) {
-                best = t;
+                // the point on the line nearest the click: its time and estimated value
+                const dx = t.x2 - t.x1, dy = t.y2 - t.y1, len2 = dx * dx + dy * dy;
+                const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - t.x1) * dx + (y - t.y1) * dy) / len2)) : 0.5;
+                best = t.at ? t.at(t.timeAtX(t.x1 + u * dx)) : t;
                 bestD = d;
             }
             continue;
@@ -469,10 +472,20 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
             const x1 = Math.max(a.x, padL), x2 = Math.min(b.x, padL + pw);
             const yAt = x => a.y + (b.y - a.y) * (b.x > a.x ? (x - a.x) / (b.x - a.x) : 0);
             const mx = (x1 + x2) / 2;
+            // There are no readings inside a gap: a point on the line is only an estimate (straight
+            // line between the readings at its ends), and the label says so.
+            const at = ms => {
+                const u = b.t > a.t ? Math.max(0, Math.min(1, (ms - a.t) / (b.t - a.t))) : 0;
+                const t = a.t + u * (b.t - a.t), v = a.v + u * (b.v - a.v);
+                return {kind: 'gap', key: `g${a.t}@${Math.round(t)}`, x: a.x + u * (b.x - a.x), y: a.y + u * (b.y - a.y),
+                    label: `${when(t)}  ≈ ${fmtGlucose(v, opts.units)} ${unitLabel(opts.units)}  estimated, ` +
+                        `no reading (gap of ${fmtDuration(b.t - a.t)}: ${fmtGlucose(a.v, opts.units)} → ` +
+                        `${fmtGlucose(b.v, opts.units)})`};
+            };
+            const timeAtX = x => (b.x > a.x ? a.t + (x - a.x) / (b.x - a.x) * (b.t - a.t) : a.t);
             targets.push({kind: 'gap', key: `g${a.t}`, x: mx, y: yAt(mx),
-                x1, y1: yAt(x1), x2, y2: yAt(x2),
-                label: `Gap of ${fmtDuration(b.t - a.t)}, no readings:  ${when(a.t)}  ${fmtGlucose(a.v, opts.units)}` +
-                    `  →  ${when(b.t)}  ${fmtGlucose(b.v, opts.units)} ${unitLabel(opts.units)}`});
+                x1, y1: yAt(x1), x2, y2: yAt(x2), at, timeAtX,
+                label: at(timeAtX(mx)).label});
         }
         cr.restore();
     }
@@ -584,7 +597,12 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
     text(cr, `${fmtSpan(v0.spanHours)}${where} · ${unitLabel(opts.units)}`, w - padR, fs * 1.35, 'right');
 
     // the item that was clicked: a ring around it, and its details in a small popup next to it
-    const sel = opts.selected ? targets.find(t => t.key === opts.selected) : null;
+    let sel = opts.selected ? targets.find(t => t.key === opts.selected) : null;
+    if (!sel && opts.selected?.startsWith('g') && opts.selected.includes('@')) {   // a point on a gap line
+        const [base, ms] = opts.selected.split('@');
+        const g = targets.find(t => t.key === base);
+        sel = g ? g.at(Number(ms)) : null;
+    }
     if (sel) {
         cr.setLineWidth(2);
         cr.setSourceRGBA(1, 1, 1, 0.9);
