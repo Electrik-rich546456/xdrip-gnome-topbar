@@ -122,7 +122,7 @@ dconf load /org/gnome/shell/extensions/xdrip-topbar/ < ~/.local/share/xdrip-topb
 | Click and drag left or right | Moves back and forward through the 48 hours. |
 | Click a reading, insulin, carbs or finger-stick | Shows its exact time and value: in a small popup next to it, or in the line at the bottom. Choose which in **Settings › History › Details of a clicked item**. |
 | Middle click | Shows the latest 48 hours again. |
-| Older history | With an archive (**Keep every reading**, or an imported phone database), zoom out to 14 days and drag back as far as the archive goes. Older months load as you reach them. |
+| Older history | With an archive (**Keep every reading**, or an imported phone database), keep scrolling **down** once zoomed out to 48 hours to move back through the history, then scroll **up** to zoom in on any moment. Dragging also goes back as far as the archive reaches. Older months load as you reach them. |
 | ◢ corner (dropdown) | Drag to resize. The size is remembered. |
 
 ## Privacy
