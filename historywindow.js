@@ -10,7 +10,7 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Pango from 'gi://Pango';
 
 import {SCHEMA_ID, dataDir, graphOptions, readJsonAsync, drawGraph, zoomView, panView, panViewPixels, hitTest,
-    statusInfo, ArchiveCache, setReach}
+    statusInfo, ArchiveCache, setReach, getMaxSpan}
     from './common.js';
 
 const HERE = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
@@ -113,7 +113,7 @@ app.connect('activate', () => {
     });
     area.add_controller(scroll);
     const middle = new Gtk.GestureClick({button: 2});
-    middle.connect('pressed', () => setView({spanHours: 48, offsetMs: 0}));
+    middle.connect('pressed', () => setView({spanHours: getMaxSpan(), offsetMs: 0}));
     area.add_controller(middle);
 
     // left button: drag to move through time, or click an item to see its exact time

@@ -20,7 +20,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {
     arrowFor, mmolOf, rangeOf, dataDir, graphOptions, readJsonAsync, drawGraph, fmtMinutesAgo, fmtTime12,
-    zoomView, panView, fmtGlucose, panViewPixels, hitTest, statusInfo, ArchiveCache, setReach,
+    zoomView, panView, fmtGlucose, panViewPixels, hitTest, statusInfo, ArchiveCache, setReach, getMaxSpan,
 } from './common.js';
 import {lookupKey, lookupNsSecret} from './secret.js';
 
@@ -195,7 +195,7 @@ class XdripIndicator extends PanelMenu.Button {
         on(['low-mmol', 'high-mmol', 'value-color-low', 'value-color-in', 'value-color-high',
             'arrow-color-low', 'arrow-color-in', 'arrow-color-high', 'arrow-same-as-value',
             'stale-minutes', 'stale-color', 'graph-show-line', 'graph-smooth', 'graph-line-width',
-            'graph-line-color-mode', 'graph-line-color', 'graph-show-dots', 'graph-gap-minutes', 'graph-fill-gaps', 'graph-gap-color', 'units',
+            'graph-line-color-mode', 'graph-line-color', 'graph-show-dots', 'graph-gap-minutes', 'graph-fill-gaps', 'graph-gap-color', 'graph-max-hours', 'units',
             'graph-event-info'], () => {
             this._showEvent();
             this._updateLabels();
@@ -263,7 +263,7 @@ class XdripIndicator extends PanelMenu.Button {
         // left button: drag to move through time, or click an item to see its exact time
         this._area.connect('button-press-event', (a, ev) => {
             if (ev.get_button() === 2) {
-                this._setView({spanHours: 48, offsetMs: 0});
+                this._setView({spanHours: getMaxSpan(), offsetMs: 0});
                 return Clutter.EVENT_STOP;
             }
             if (ev.get_button() !== 1)
