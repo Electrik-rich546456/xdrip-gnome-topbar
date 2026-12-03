@@ -419,7 +419,7 @@ function fmtUnits(n) {
 
 // ---------------------------------------------------------------- zoom / pan
 export const MIN_SPAN_HOURS = 1;
-export const MAX_SPAN_HOURS = 14 * 24;        // widest view once the archive reaches further back
+export const MAX_SPAN_HOURS = HISTORY_HOURS;  // widest view: 48 h (older history is reached by scrolling)
 
 // How far back the graph may go: 48 h (history.json), or as far as the archive reaches.
 let reachMs = HISTORY_HOURS * 3600000;
@@ -448,6 +448,9 @@ function clampView(spanHours, offsetMs) {
  * edge is before now). factor < 1 zooms in. Returns the new view.
  */
 export function zoomView(view, w, h, mouseX, factor) {
+    // zoomed right out: scrolling further "out" moves back through the history (the archive)
+    if (factor > 1 && view.spanHours >= Math.min(MAX_SPAN_HOURS, reachMs / 3600000) - 1e-6)
+        return panView(view, 0.15 * Math.log(factor) / Math.log(1.2));
     if (view.offsetMs < 1000)                                       // showing "now": stay live
         return clampView(view.spanHours * factor, 0);
     const L = layout(w, h);
