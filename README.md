@@ -80,6 +80,8 @@ The key is saved in GNOME Keyring and is never shown again. Anyone with your key
   - If the collector stops unexpectedly, it is restarted 30 seconds later.
   - It also exits on its own if GNOME Shell goes away.
 - **Passive by default.** The collector only listens. Switch on *Active* if you want it to appear in xDrip+'s followers list. It uses the name you set, `gnome_info_collector` by default.
+- **Fetch missed readings** (Settings › Collector, active mode only, off by default): after a restart, or when readings have stopped arriving for over 10 minutes, the collector asks the phone for what it missed, up to the last 24 hours. The phone needs **Be master for followers** turned on. It sends them the way it does for follower phones: encrypted with a one-off key, through xDrip+'s own server.
+- **The dot at the top of the graph** shows the connection: green connected, amber connecting, red a problem. Click it for the details.
 - **Sync key.** It is stored in GNOME Keyring. The extension passes it to the collector through stdin, so it never appears on a command line or in a file.
 - **Data folder** (chosen in Settings, default `~/.local/share/xdrip-topbar`):
   - `latest.json`: newest reading plus collector status

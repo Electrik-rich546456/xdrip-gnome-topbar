@@ -254,6 +254,15 @@ export default class XdripTopbarPrefs extends ExtensionPreferences {
         const name = applyEntryRow(s, 'rollcall-name', 'Name shown in xDrip+ when active');
         s.bind('active', name, 'sensitive', Gio.SettingsBindFlags.GET);
         modeGroup.add(name);
+        const backfill = new Adw.SwitchRow({
+            title: 'Fetch missed readings',
+            subtitle: 'After a restart, or when readings have stopped arriving for over 10 minutes, ask the ' +
+                'phone for what was missed: up to the last 24 hours. Needs “Be master for followers” on the ' +
+                'phone. The phone sends them encrypted through xDrip+’s own server, as it does for follower phones.',
+        });
+        s.bind('request-backfill', backfill, 'active', Gio.SettingsBindFlags.DEFAULT);
+        s.bind('active', backfill, 'sensitive', Gio.SettingsBindFlags.GET);
+        modeGroup.add(backfill);
         page.add(modeGroup);
 
         // show only the settings for the chosen source

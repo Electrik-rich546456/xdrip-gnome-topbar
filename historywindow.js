@@ -9,7 +9,8 @@ import GLib from 'gi://GLib';
 import Gdk from 'gi://Gdk?version=4.0';
 import Pango from 'gi://Pango';
 
-import {SCHEMA_ID, dataDir, graphOptions, readJsonAsync, drawGraph, zoomView, panView, panViewPixels, hitTest}
+import {SCHEMA_ID, dataDir, graphOptions, readJsonAsync, drawGraph, zoomView, panView, panViewPixels, hitTest,
+    statusInfo}
     from './common.js';
 
 const HERE = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
@@ -25,6 +26,7 @@ let mouseX = 0;
 let targets = [];
 let selected = null;
 let selectedLabel = '';
+let status = null;            // the collector's status (latest.json), shown as a dot on the graph
 
 const app = new Gtk.Application({
     application_id: 'org.local.XdripTopbar.History',
@@ -49,7 +51,7 @@ app.connect('activate', () => {
     const area = new Gtk.DrawingArea({hexpand: true, vexpand: true});
     area.set_draw_func((a, cr, w, h) => {
         try {
-            targets = drawGraph(cr, w, h, history, {...graphOptions(settings), selected}, Date.now(), view).targets;
+            targets = drawGraph(cr, w, h, history, {...graphOptions(settings), selected, status}, Date.now(), view).targets;
         } catch (e) {
             logError(e);
         }
@@ -138,6 +140,14 @@ app.connect('activate', () => {
         history = doc;
         area.queue_draw();
     });
+    const loadStatus = () => readJsonAsync(GLib.build_filenamev([dataDir(settings), 'latest.json']), doc => {
+        status = statusInfo(doc?.status);
+        if (selected === 'status') {
+            selectedLabel = status.text;
+            showEvent();
+        }
+        area.queue_draw();
+    });
 
     // reload when the collector rewrites history.json, redraw every minute so "now" moves on
     let monitor = null;
@@ -146,8 +156,11 @@ app.connect('activate', () => {
         try {
             monitor = Gio.File.new_for_path(dataDir(settings)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
             monitor.connect('changed', (m, file, other) => {
-                if ((other ?? file)?.get_basename() === 'history.json')
+                const name = (other ?? file)?.get_basename();
+                if (name === 'history.json')
                     load();
+                else if (name === 'latest.json')
+                    loadStatus();
             });
         } catch (e) {
             logError(e);
@@ -155,10 +168,12 @@ app.connect('activate', () => {
     };
     watch();
     load();
+    loadStatus();
     settings.connect('changed', (s, key) => {
         if (key === 'data-dir') {
             watch();
             load();
+            loadStatus();
         } else if (key === 'graph-event-info') {
             showEvent();
             area.queue_draw();

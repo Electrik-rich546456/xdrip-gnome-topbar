@@ -169,6 +169,32 @@ export function fmtTime12(ms) {
     return localTime(ms).format('%-I:%M %p');
 }
 
+/**
+ * The collector's status for the dot on the graph: {state: 'ok' | 'wait' | 'bad', text}.
+ * st: latest.json's "status"; problem: a problem the extension found itself (e.g. no sync key).
+ */
+export function statusInfo(st, problem = null, running = true) {
+    if (problem)
+        return {state: 'bad', text: problem};
+    if (!running)
+        return {state: 'wait', text: 'Collector starting…'};
+    if (!st)
+        return {state: 'wait', text: 'Waiting for the collector…'};
+    const parts = [];
+    const waiting = st.problem ? `connecting… (${st.problem})` : 'connecting…';
+    if (st.source === 'nightscout') {
+        parts.push(st.connected ? 'Nightscout: connected' : `Nightscout: ${waiting}`);
+        if (st.last_message_ms)
+            parts.push(`last checked ${fmtTime12(st.last_message_ms)}`);
+    } else {
+        parts.push(st.connected ? 'Connected' : waiting[0].toUpperCase() + waiting.slice(1));
+        parts.push(st.active ? `active as ${st.name}` : 'passive');
+        if (st.last_message_ms)
+            parts.push(`last message ${fmtTime12(st.last_message_ms)}`);
+    }
+    return {state: st.connected ? 'ok' : 'wait', text: parts.join(' · ')};
+}
+
 export function fmtMinutesAgo(ms, nowMs) {
     const m = Math.max(0, Math.floor((nowMs - ms) / 60000));
     if (m < 1) return 'now';
@@ -576,6 +602,7 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
     // header: latest value, delta, time
     setFont(fs * 1.05);
     const last = all[all.length - 1];
+    let leftEnd = padL;
     if (last) {
         const v = mmolOf(last);
         const prev = all[all.length - 2];
@@ -588,13 +615,28 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
         text(cr, head, padL, fs * 1.35);
         cr.setSourceRGBA(1, 1, 1, 0.6);
         text(cr, `at ${fmtTime12(last.t)}`, padL + textWidth(cr, head) + fs, fs * 1.35);
+        leftEnd = padL + textWidth(cr, head) + fs + textWidth(cr, `at ${fmtTime12(last.t)}`);
     } else {
         cr.setSourceRGBA(1, 1, 1, 0.6);
         text(cr, 'No readings in the last 48 hours yet', padL + pw / 2, padT + ph / 2, 'center');
     }
     cr.setSourceRGBA(1, 1, 1, 0.45);
     const where = v0.offsetMs > 60000 ? ` to ${fmtTime12(tEnd)}` : '';
-    text(cr, `${fmtSpan(v0.spanHours)}${where} · ${unitLabel(opts.units)}`, w - padR, fs * 1.35, 'right');
+    const spanText = `${fmtSpan(v0.spanHours)}${where} · ${unitLabel(opts.units)}`;
+    text(cr, spanText, w - padR, fs * 1.35, 'right');
+
+    // collector status: a dot centred between the value (left) and the time span (right);
+    // green connected, amber connecting / starting, red a problem.  Click it for the details.
+    if (opts.status) {
+        const rightStart = w - padR - textWidth(cr, spanText);
+        const r = Math.max(3, fs * 0.32);
+        const cx = Math.max(leftEnd + r + 4, Math.min(rightStart - r - 4, (leftEnd + rightStart) / 2));
+        const cy = fs * 1.35 - fs * 0.38;
+        setColor(cr, {ok: '#2ea043', wait: '#f0a020', bad: '#e04545'}[opts.status.state] ?? '#888888');
+        cr.arc(cx, cy, r, 0, 2 * Math.PI);
+        cr.fill();
+        targets.push({kind: 'status', key: 'status', x: cx, y: cy, label: opts.status.text});
+    }
 
     // the item that was clicked: a ring around it, and its details in a small popup next to it
     let sel = opts.selected ? targets.find(t => t.key === opts.selected) : null;

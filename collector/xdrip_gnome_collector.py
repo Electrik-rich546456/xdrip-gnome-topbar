@@ -60,7 +60,16 @@ CMD_MESSAGE, CMD_MESSAGE_RECEIVED, CMD_OK, CMD_CEASE = "M", "N", "OK", "CEASE"
 STATIC_KEY = "ebe5c0df162a50ba232d2d721ea8e3e1c5423bb0-12bd-48c3-8932-c93883dfcf1f"
 TREND_NAMES = {1: "DoubleUp", 2: "SingleUp", 3: "FortyFiveUp", 4: "Flat",
                5: "FortyFiveDown", 6: "SingleDown", 7: "DoubleDown", 0: "NotComputable"}
-SECRET_ACTIONS = {"bfb"}
+SECRET_ACTIONS = {"bfb"}              # backfill link: carries a one-off key - never shown or stored
+# --backfill (active mode only): ask the master phone for the readings we missed ("bfr", as an
+# xDrip+ follower does).  The phone answers only if "Be master for followers" is on and it has newer
+# readings: it uploads up to 24 h (300 readings), gzipped and AES-encrypted with a one-off random key,
+# to xDrip+'s own server and sends "bfb" = id^key over the encrypted group channel; we fetch and decrypt.
+BACKFILL_URL = "https://xdrip-plus-updates.appspot.com/joh-getsw/"
+BACKFILL_STALE_MS = 11 * 60 * 1000      # ask when the newest reading is older than this ...
+BACKFILL_EVERY_S = 10 * 60              # ... at most this often (and once after every (re)connect)
+BACKFILL_WAIT_S = 15 * 60               # a "bfb" link is used only this long after we asked
+BACKFILL_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_NAME = "gnome_info_collector"
 KEEP_MS = 48 * 3600 * 1000
 MGDL_PER_MMOL = 18.0182
@@ -576,13 +585,73 @@ def rollcall_json(name):
 
 
 class Follower:
-    def __init__(self, host, port, token, topic, aes_key, on_event, on_status, passive=True, name=DEFAULT_NAME):
+    def __init__(self, host, port, token, topic, aes_key, on_event, on_status, passive=True, name=DEFAULT_NAME,
+                 backfill=False, latest_ts=None, backfill_url=BACKFILL_URL):
         self.host, self.port, self.token = host, port, token
         self.topic, self.aes_key = topic, aes_key
         self.on_event, self.on_status = on_event, on_status
         self.passive, self.name = passive, name
+        self.backfill = bool(backfill) and not passive
+        self.latest_ts = latest_ts or (lambda: 0)
+        self.backfill_url = backfill_url
+        self.bfr_sent = None                      # monotonic time of our last request
         self.stop = threading.Event()
         self.sock = None
+
+    # --- backfill ------------------------------------------------------------
+    def _maybe_ask_backfill(self, ls, just_connected):
+        if not self.backfill:
+            return
+        now = time.monotonic()
+        if self.bfr_sent is not None and now - self.bfr_sent < BACKFILL_EVERY_S and not just_connected:
+            return
+        newest = int(self.latest_ts() or 0)
+        if not just_connected and newest and time.time() * 1000 - newest < BACKFILL_STALE_MS:
+            return
+        if just_connected and self.bfr_sent is not None and now - self.bfr_sent < 60:
+            return
+        self.send_sync(ls, "bfr", str(newest).encode() if newest else b"")
+        self.bfr_sent = now
+        log("asked the phone for missed readings (since %s)"
+            % (time.strftime("%d %b %H:%M", time.localtime(newest / 1000)) if newest else "the start"))
+
+    def _got_backfill_link(self, payload):
+        if not self.backfill or self.bfr_sent is None or time.monotonic() - self.bfr_sent > BACKFILL_WAIT_S:
+            return                                # not ours to fetch
+        try:
+            text = decrypt(self.aes_key, payload).decode("ascii")
+        except Exception as e:
+            log("backfill: could not read the link (%s)" % type(e).__name__)
+            return
+        threading.Thread(target=self.fetch_backfill, args=(text,), daemon=True).start()
+
+    def fetch_backfill(self, link):
+        """link = "id^hexkey" from a "bfb" message: download the bundle, decrypt, pass the readings on."""
+        try:
+            bid, _, hexkey = link.strip().partition("^")
+            if not (len(bid) == 32 and bid.replace("-", "").replace("_", "").isalnum()
+                    and len(hexkey) == 32 and all(c in "0123456789abcdefABCDEF" for c in hexkey)):
+                raise ValueError("unexpected link format")
+            req = urllib.request.Request(self.backfill_url + bid,
+                                         headers={"User-Agent": "Mozilla/5.0 (jamorham)", "Connection": "close"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read(BACKFILL_MAX_BYTES + 1)
+            if not body or len(body) > BACKFILL_MAX_BYTES:
+                raise ValueError("empty or oversized download")
+            try:
+                plain = decrypt(bytes.fromhex(hexkey), body)
+            except Exception:
+                import base64                     # in case the server hands it back still base64-encoded
+                plain = decrypt(bytes.fromhex(hexkey), base64.b64decode(body, validate=True))
+            readings = readings_from_bgs(plain.decode("utf-8", "replace"))
+        except Exception as e:
+            log("backfill: could not fetch the readings (%s)" % e)
+            return
+        if readings:
+            log("backfill: %d readings from the phone, %s to %s" % (
+                len(readings), time.strftime("%d %b %H:%M", time.localtime(min(r["t"] for r in readings) / 1000)),
+                time.strftime("%d %b %H:%M", time.localtime(max(r["t"] for r in readings) / 1000))))
+        self.on_event({"action": "backfill", "readings": readings, "bloodtests": [], "text": None, "json": None})
 
     def shutdown(self):
         """Stop from another thread: ends run() within a moment instead of at the next timeout."""
@@ -626,11 +695,13 @@ class Follower:
             log("connected (%s)" % ("passive" if self.passive else "active as %s" % self.name))
             last_heard = time.monotonic()
             last_ask = None
+            self._maybe_ask_backfill(ls, just_connected=True)
             while not self.stop.is_set():
                 if not self.passive and (last_ask is None or time.monotonic() - last_ask > ASK_EVERY_S):
                     self.send_sync(ls, "sbr", b"")
                     self.send_sync(ls, "rlcl", encrypt(self.aes_key, rollcall_json(self.name).encode()))
                     last_ask = time.monotonic()
+                self._maybe_ask_backfill(ls, just_connected=False)
                 try:
                     line = ls.readline()
                 except socket.timeout:
@@ -661,7 +732,9 @@ class Follower:
             ttype, payload = parse_transport(binary)
             if ttype == TRANSPORT_SYNC_MSG:
                 msg = parse_syncmsg(payload)
-                if (not msg["topic"] or msg["topic"] == self.topic) and msg["action"] not in SECRET_ACTIONS:
+                if msg["action"] == "bfb" and (not msg["topic"] or msg["topic"] == self.topic):
+                    self._got_backfill_link(msg["payload"])
+                elif (not msg["topic"] or msg["topic"] == self.topic) and msg["action"] not in SECRET_ACTIONS:
                     try:
                         ev = decode_message(self.aes_key, msg)
                     except Exception as e:
@@ -928,6 +1001,9 @@ def main():
     ap.add_argument("--name", default=DEFAULT_NAME, help="roll-call name when --active (default %(default)s)")
     ap.add_argument("--server", default=SERVER)
     ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--backfill", action="store_true",
+                    help="with --active: ask the phone for readings missed while away (needs \"Be master for "
+                         "followers\" on the phone; the phone uploads them encrypted to xDrip+'s server)")
     ap.add_argument("--archive", action="store_true",
                     help="also keep every reading, treatment and finger-stick in <data-dir>/archive/YYYY-MM.jsonl "
                          "(appended, never pruned)")
@@ -1000,8 +1076,11 @@ def main():
         log("sync group id %s...  data folder %s  mode %s" % (topic[:8], folder, "active" if args.active else "passive"))
         store = Store(folder, args.active, name, archive=archive)
         store_box.append(store)
+        def newest():
+            with lock_:
+                return max(store.readings) if store.readings else 0
         f = Follower(args.server, args.port, get_token(folder), topic, aes_key, on_event, on_status,
-                     passive=not args.active, name=name)
+                     passive=not args.active, name=name, backfill=args.backfill, latest_ts=newest)
 
     def stop(*_):
         raise SystemExit(0)
@@ -1111,6 +1190,58 @@ def ns_selftest(check):
     srv.shutdown()
     with open(os.path.join(folder, "latest.json")) as fh:
         check(json.load(fh)["reading"]["mgdl"] == 171.0, "latest.json has the newest Nightscout reading")
+
+
+def backfill_selftest(check):
+    """The phone's side faked: a bundle as xDrip+ uploads it (readings joined with ^, gzipped, AES with
+    a one-off key), served by a tiny local web server; the link arrives as an encrypted "bfb"."""
+    import http.server
+    now_ms = int(time.time() * 1000)
+    bundle = "^".join(json.dumps({"timestamp": now_ms - i * 300000, "calculated_value": 100.0 + i,
+                                  "calculated_value_slope": 0.0, "uuid": "u%d" % i}) for i in range(1, 6))
+    one_off = os.urandom(16)
+    blob = encrypt(one_off, gzip.compress(bundle.encode()))
+    bid = "A" * 32
+    served = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            served["path"] = self.path
+            served["ua"] = self.headers.get("User-Agent")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(blob)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    group_key = os.urandom(16)
+    got = []
+    f = Follower("x", 0, "t", "topic", group_key, got.append, lambda **k: None, passive=False, name="n",
+                 backfill=True, latest_ts=lambda: now_ms - 3600000,
+                 backfill_url="http://127.0.0.1:%d/joh-getsw/" % srv.server_address[1])
+    sent = []
+    f.send_sync = lambda ls, action, payload=b"": sent.append((action, payload))
+    f._maybe_ask_backfill(None, just_connected=True)
+    check(sent and sent[0][0] == "bfr" and sent[0][1] == str(now_ms - 3600000).encode() and len(sent[0][1]) <= 16,
+          "backfill: asks the phone with the newest reading's time (short, as xDrip+ expects)")
+    f._maybe_ask_backfill(None, just_connected=False)
+    check(len(sent) == 1, "backfill: doesn't ask again straight away")
+    f._got_backfill_link(encrypt(group_key, ("%s^%s" % (bid, one_off.hex())).encode()))
+    for _ in range(50):
+        if got:
+            break
+        time.sleep(0.1)
+    srv.server_close()
+    r = got[0]["readings"] if got else []
+    check(len(r) == 5 and r[0]["mgdl"] == 101.0 and served.get("path") == "/joh-getsw/" + bid,
+          "backfill: link fetched, bundle decrypted and unzipped, 5 readings handed on")
+    p = Follower("x", 0, "t", "topic", group_key, got.append, lambda **k: None, passive=True, backfill=True)
+    p.send_sync = lambda ls, action, payload=b"": sent.append((action, payload))
+    p._maybe_ask_backfill(None, just_connected=True)
+    check(len(sent) == 1, "backfill: never asks in passive mode")
 
 
 def archive_selftest(check):
@@ -1269,6 +1400,7 @@ def selftest():
     store2 = Store(folder, False, None)
     check(len(store2.readings) == 3 and len(store2.treatments) == 2, "history survives a restart")
     archive_selftest(check)
+    backfill_selftest(check)
     ns_selftest(check)
     if fcntl is None:                                    # Windows: single in-process collector, no takeover
         check(take_lock(folder, takeover=False) is not None, "data folder lock taken")
