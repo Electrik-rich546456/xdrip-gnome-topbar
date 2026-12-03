@@ -10,7 +10,7 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Pango from 'gi://Pango';
 
 import {SCHEMA_ID, dataDir, graphOptions, readJsonAsync, drawGraph, zoomView, panView, panViewPixels, hitTest,
-    statusInfo}
+    statusInfo, ArchiveCache, setReach}
     from './common.js';
 
 const HERE = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
@@ -26,7 +26,10 @@ let mouseX = 0;
 let targets = [];
 let selected = null;
 let selectedLabel = '';
-let status = null;            // the collector's status (latest.json), shown as a dot on the graph
+let status = null;
+const archive = new ArchiveCache();   // older history: scroll back past 48 hours
+archive.scan(dataDir(settings));
+setReach(archive.reachMs());            // the collector's status (latest.json), shown as a dot on the graph
 
 const app = new Gtk.Application({
     application_id: 'org.local.XdripTopbar.History',
@@ -42,7 +45,7 @@ app.connect('activate', () => {
 
     const win = new Gtk.ApplicationWindow({
         application: app,
-        title: 'xDrip+ — last 48 hours',
+        title: 'xDrip+ — history',
         default_width: settings.get_int('window-width'),
         default_height: settings.get_int('window-height'),
     });
@@ -51,7 +54,10 @@ app.connect('activate', () => {
     const area = new Gtk.DrawingArea({hexpand: true, vexpand: true});
     area.set_draw_func((a, cr, w, h) => {
         try {
-            targets = drawGraph(cr, w, h, history, {...graphOptions(settings), selected, status}, Date.now(), view).targets;
+            const now = Date.now();
+            archive.ensure(now - view.offsetMs - view.spanHours * 3600000, now - view.offsetMs, () => area.queue_draw());
+            targets = drawGraph(cr, w, h, archive.merged(history), {...graphOptions(settings), selected, status}, now,
+                view).targets;
         } catch (e) {
             logError(e);
         }
@@ -157,8 +163,11 @@ app.connect('activate', () => {
             monitor = Gio.File.new_for_path(dataDir(settings)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
             monitor.connect('changed', (m, file, other) => {
                 const name = (other ?? file)?.get_basename();
-                if (name === 'history.json')
+                if (name === 'history.json') {
+                    archive.scan(dataDir(settings));      // a new month file may have started
+                    setReach(archive.reachMs());
                     load();
+                }
                 else if (name === 'latest.json')
                     loadStatus();
             });
@@ -171,6 +180,8 @@ app.connect('activate', () => {
     loadStatus();
     settings.connect('changed', (s, key) => {
         if (key === 'data-dir') {
+            archive.scan(dataDir(settings));
+            setReach(archive.reachMs());
             watch();
             load();
             loadStatus();

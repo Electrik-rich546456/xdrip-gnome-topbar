@@ -5,6 +5,7 @@ overshoots the readings), dots optional, insulin (blue) and carbs (orange) marke
 mouse-wheel zoom and moving back in time.
 """
 
+import bisect
 import datetime
 import math
 import time
@@ -158,9 +159,18 @@ def _layout(w, h):
     return fs, pad_l, pad_r, pad_t, pad_b, max(10, w - pad_l - pad_r), max(10, h - pad_t - pad_b)
 
 
+MAX_SPAN_HOURS = 14 * 24              # widest view once the archive reaches further back
+_reach_ms = HISTORY_HOURS * 3600000     # how far back the graph may go (48 h, or the archive's reach)
+
+
+def set_reach(ms):
+    global _reach_ms
+    _reach_ms = max(HISTORY_HOURS * 3600000, ms or 0)
+
+
 def clamp_view(span_hours, offset_ms):
-    span = max(MIN_SPAN_HOURS, min(HISTORY_HOURS, span_hours))
-    max_off = (HISTORY_HOURS - span) * 3600000
+    span = max(MIN_SPAN_HOURS, min(MAX_SPAN_HOURS, _reach_ms / 3600000, span_hours))
+    max_off = max(0, _reach_ms - span * 3600000)
     return {"span_hours": span, "offset_ms": max(0, min(max_off, offset_ms))}
 
 
@@ -189,11 +199,16 @@ def pan_view_pixels(view, w, h, dx_px):
 
 
 def fmt_when(ms, now_ms=None):
-    """'3:42 PM' for today, 'Sun 3:42 PM' for other days."""
+    """'3:42 PM' for today, 'Sun 3:42 PM' within the week, 'Tue 2 Sep 3:42 PM' before that."""
     d = datetime.datetime.fromtimestamp(ms / 1000)
-    n = datetime.datetime.fromtimestamp((now_ms or time.time() * 1000) / 1000)
+    now_ms = now_ms or time.time() * 1000
+    n = datetime.datetime.fromtimestamp(now_ms / 1000)
     t = fmt_time12(ms)
-    return t if d.date() == n.date() else "%s %s" % (d.strftime("%a"), t)
+    if d.date() == n.date():
+        return t
+    if now_ms - ms < 6 * 86400000:
+        return "%s %s" % (d.strftime("%a"), t)
+    return "%s %d %s %s" % (d.strftime("%a"), d.day, d.strftime("%b"), t)
 
 
 def hit_test(targets, x, y):
@@ -217,6 +232,8 @@ def hit_test(targets, x, y):
 
 
 def _fmt_span(hours):
+    if hours > 48.5:
+        return "%g days" % round(hours / 24, 1)
     return "%d h" % round(hours) if hours >= 1.95 else "%d min" % round(hours * 60)
 
 
@@ -311,12 +328,12 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
     span = v0["span_hours"] * 3600000
     t_end = now_ms - v0["offset_ms"]
     t0 = t_end - span
-    allr = [r for r in (history or {}).get("readings", [])
-            if now_ms - HISTORY_HOURS * 3600000 <= r["t"] <= now_ms + 600000]
-    i_first = next((i for i, r in enumerate(allr) if r["t"] >= t0), len(allr))
-    i_last = len(allr) - 1
-    while i_last >= 0 and allr[i_last]["t"] > t_end:
-        i_last -= 1
+    allr = (history or {}).get("readings", [])          # sorted; with the archive, months of them
+    times = [r["t"] for r in allr]
+    end = bisect.bisect_right(times, now_ms + 600000)
+    allr, times = allr[:end], times[:end]
+    i_first = bisect.bisect_left(times, t0)
+    i_last = bisect.bisect_right(times, t_end) - 1
     readings = allr[max(0, i_first - 1):min(len(allr), i_last + 2)]
     visible = allr[i_first:i_last + 1]
     treatments = [t for t in (history or {}).get("treatments", [])
@@ -366,16 +383,23 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
 
     # x grid: 12 h clock, day name at midnight
     px_per_min = pw / (span / 60000)
-    step = next((m for m in (15, 30, 60, 120, 180, 360, 720, 1440) if m * px_per_min >= fs * 5.5), 1440)
+    step = next((m for m in (15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080)
+                 if m * px_per_min >= fs * 5.5), 10080)
+    days = step >= 1440
     d = datetime.datetime.fromtimestamp(t0 / 1000).replace(second=0, microsecond=0)
     d = d.replace(minute=d.minute - d.minute % 15)
-    while (d.hour * 60 + d.minute) % step or d.timestamp() * 1000 < t0:
+    while (d.hour * 60 + d.minute) % min(step, 1440) or d.timestamp() * 1000 < t0:
         d += datetime.timedelta(minutes=15)
     while d.timestamp() * 1000 <= t_end:
         x = X(d.timestamp() * 1000)
         midnight = d.hour == 0 and d.minute == 0
         dr.line([x, top, x, bottom], fill=(255, 255, 255, 46 if midnight else 18), width=SS)
-        label = d.strftime("%a") if midnight else fmt_time12(d.timestamp() * 1000, step < 60)
+        if days:
+            label = "%d %s" % (d.day, d.strftime("%b")) if step >= 4320 else "%s %d" % (d.strftime("%a"), d.day)
+        elif midnight:
+            label = "%s %d" % (d.strftime("%a"), d.day) if span > 2.1 * 86400000 else d.strftime("%a")
+        else:
+            label = fmt_time12(d.timestamp() * 1000, step < 60)
         if x - left > S(fs * 1.2) and right - x > S(fs * 1.2):
             dr.text((x, bottom + S(fs * 0.9)), label, font=f_main,
                     fill=(255, 255, 255, 204 if midnight else 140), anchor="mm")
@@ -510,9 +534,9 @@ def draw_graph(w, h, history, opts, now_ms, view=None, out=None):
         dr.text((x2, head_y), "at %s" % fmt_time12(last["t"]), font=f_main, fill=(255, 255, 255, 153), anchor="lm")
         left_end = x2 + dr.textlength("at %s" % fmt_time12(last["t"]), font=f_main)
     else:
-        dr.text(((left + right) / 2, (top + bottom) / 2), "No readings in the last 48 hours yet",
+        dr.text(((left + right) / 2, (top + bottom) / 2), "No readings yet",
                 font=f_main, fill=(255, 255, 255, 153), anchor="mm")
-    where = " to %s" % fmt_time12(t_end) if v0["offset_ms"] > 60000 else ""
+    where = " to %s" % fmt_when(t_end, now_ms) if v0["offset_ms"] > 60000 else ""
     span_text = "%s%s · %s" % (_fmt_span(v0["span_hours"]), where, unit_label(units))
     dr.text((S(w - pad_r), head_y), span_text, font=f_main, fill=(255, 255, 255, 115), anchor="rm")
 

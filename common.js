@@ -160,6 +160,149 @@ export function readJsonAsync(path, callback) {
     });
 }
 
+// ---------------------------------------------------------------- the archive (older history)
+/** Parse one archive month (JSON lines, later lines win) into {readings, treatments, deleted, tests}. */
+export function parseArchiveMonth(text) {
+    const readings = new Map(), treatments = new Map(), tests = new Map();
+    for (const line of text.split('\n')) {
+        if (!line)
+            continue;
+        let o;
+        try {
+            o = JSON.parse(line);
+        } catch (e) {
+            continue;                       // e.g. a line cut short by a power cut
+        }
+        const t = Number(o?.t);
+        if (!Number.isFinite(t))
+            continue;
+        if (o.type === 'reading' && o.mgdl !== undefined)
+            readings.set(t, o);
+        else if (o.type === 'bloodtest' && o.mgdl !== undefined)
+            tests.set(t, o);
+        else if (o.type === 'treatment' && o.id)
+            treatments.set(o.id, o);
+        else if (o.type === 'treatment-deleted' && o.id)
+            treatments.set(o.id, null);
+    }
+    return {readings, treatments, tests};
+}
+
+/**
+ * Older history for the graph: the monthly files in <data folder>/archive (written by "Keep every
+ * reading" and by xdrip_db_import.py), read only for the months the graph scrolls back to.
+ */
+export class ArchiveCache {
+    constructor() {
+        this._dir = null;
+        this._files = [];               // ['2026-06', ...] sorted
+        this._months = new Map();       // '2026-06' -> parsed month
+        this._loading = new Set();
+        this._version = 0;
+        this._mergedKey = '';
+        this._merged = null;
+    }
+
+    /** (Re)read the list of month files; call when the data folder may have changed. */
+    scan(dataDirPath) {
+        const dir = GLib.build_filenamev([dataDirPath, 'archive']);
+        if (dir !== this._dir) {
+            this._dir = dir;
+            this._months.clear();
+            this._loading.clear();
+            this._version++;
+        }
+        const names = [];
+        try {
+            const en = Gio.File.new_for_path(dir).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+            let info;
+            while ((info = en.next_file(null)) !== null) {
+                const n = info.get_name();
+                if (/^\d{4}-\d{2}\.jsonl$/.test(n))
+                    names.push(n.slice(0, 7));
+            }
+            en.close(null);
+        } catch (e) { /* no archive */ }
+        this._files = names.sort();
+    }
+
+    /** How far back from nowMs the graph may go. */
+    reachMs(nowMs = Date.now()) {
+        if (!this._files.length)
+            return HISTORY_HOURS * 3600000;
+        const [y, m] = this._files[0].split('-').map(Number);
+        const first = GLib.DateTime.new_local(y, m, 1, 0, 0, 0).to_unix() * 1000;
+        return Math.max(HISTORY_HOURS * 3600000, nowMs - first);
+    }
+
+    /** Load (in the background) the months covering t0..t1; onLoaded() once each arrives. */
+    ensure(t0, t1, onLoaded) {
+        if (!this._files.length || t0 > Date.now() - (HISTORY_HOURS - 1) * 3600000)
+            return;                     // all within history.json
+        const want = [];
+        let d = GLib.DateTime.new_from_unix_local(Math.floor((t0 - 3600000) / 1000));
+        d = GLib.DateTime.new_local(d.get_year(), d.get_month(), 1, 0, 0, 0);
+        while (d.to_unix() * 1000 <= t1 + 3600000) {
+            want.push(d.format('%Y-%m'));
+            d = d.add_months(1);
+        }
+        for (const ym of want) {
+            if (!this._files.includes(ym) || this._months.has(ym) || this._loading.has(ym))
+                continue;
+            this._loading.add(ym);
+            const dir = this._dir;
+            Gio.File.new_for_path(GLib.build_filenamev([dir, `${ym}.jsonl`])).load_contents_async(null, (f, res) => {
+                let month = null;
+                try {
+                    const [, bytes] = f.load_contents_finish(res);
+                    month = parseArchiveMonth(new TextDecoder().decode(bytes));
+                } catch (e) {
+                    month = {readings: new Map(), treatments: new Map(), tests: new Map()};
+                }
+                if (dir !== this._dir)
+                    return;                 // the data folder changed meanwhile
+                this._loading.delete(ym);
+                this._months.set(ym, month);
+                this._version++;
+                onLoaded?.();
+            });
+        }
+    }
+
+    /** history.json plus the loaded archive months (history.json wins), sorted by time. */
+    merged(history) {
+        if (!this._months.size)
+            return history;
+        const key = `${history?.updated_ms}|${history?.readings?.length}|${this._version}`;
+        if (key === this._mergedKey)
+            return this._merged;
+        const readings = new Map(), treatments = new Map(), tests = new Map();
+        for (const ym of [...this._months.keys()].sort()) {
+            const m = this._months.get(ym);
+            for (const [t, r] of m.readings) readings.set(t, r);
+            for (const [t, b] of m.tests) tests.set(t, b);
+            for (const [id, tr] of m.treatments) {
+                if (tr)
+                    treatments.set(id, tr);
+                else
+                    treatments.delete(id);
+            }
+        }
+        for (const r of history?.readings ?? []) readings.set(r.t, r);
+        for (const b of history?.bloodtests ?? []) tests.set(b.t, b);
+        for (const tr of history?.treatments ?? []) treatments.set(tr.id, tr);
+        const byT = (a, b) => a.t - b.t;
+        this._merged = {
+            ...(history ?? {}),
+            readings: [...readings.values()].sort(byT),
+            treatments: [...treatments.values()].sort(byT),
+            bloodtests: [...tests.values()].sort(byT),
+        };
+        this._mergedKey = key;
+        return this._merged;
+    }
+}
+
 // ---------------------------------------------------------------- time, 12 h clock
 function localTime(ms) {
     return GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000));
@@ -276,6 +419,16 @@ function fmtUnits(n) {
 
 // ---------------------------------------------------------------- zoom / pan
 export const MIN_SPAN_HOURS = 1;
+export const MAX_SPAN_HOURS = 14 * 24;        // widest view once the archive reaches further back
+
+// How far back the graph may go: 48 h (history.json), or as far as the archive reaches.
+let reachMs = HISTORY_HOURS * 3600000;
+export function setReach(ms) {
+    reachMs = Math.max(HISTORY_HOURS * 3600000, ms || 0);
+}
+export function getReachMs() {
+    return reachMs;
+}
 
 function layout(w, h) {
     const fs = Math.max(9, Math.min(12, h / 22));
@@ -284,8 +437,9 @@ function layout(w, h) {
 }
 
 function clampView(spanHours, offsetMs) {
-    const span = Math.max(MIN_SPAN_HOURS, Math.min(HISTORY_HOURS, spanHours));
-    const maxOffset = (HISTORY_HOURS - span) * 3600000;
+    const reachH = reachMs / 3600000;
+    const span = Math.max(MIN_SPAN_HOURS, Math.min(Math.min(MAX_SPAN_HOURS, reachH), spanHours));
+    const maxOffset = Math.max(0, reachMs - span * 3600000);
     return {spanHours: span, offsetMs: Math.max(0, Math.min(maxOffset, offsetMs))};
 }
 
@@ -316,12 +470,14 @@ export function panViewPixels(view, w, h, dxPx) {
     return clampView(view.spanHours, view.offsetMs + dxPx / L.pw * view.spanHours * 3600000);
 }
 
-/** '3:42 PM' for today, 'Sun 3:42 PM' for other days. */
+/** '3:42 PM' for today, 'Sun 3:42 PM' within the week, 'Tue 2 Sep 3:42 PM' before that. */
 export function fmtWhen(ms, nowMs = Date.now()) {
     const d = GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000));
     const n = GLib.DateTime.new_from_unix_local(Math.floor(nowMs / 1000));
     const sameDay = d.get_year() === n.get_year() && d.get_day_of_year() === n.get_day_of_year();
-    return d.format(sameDay ? '%-I:%M %p' : '%a %-I:%M %p');
+    if (sameDay)
+        return d.format('%-I:%M %p');
+    return d.format(nowMs - ms < 6 * 86400000 ? '%a %-I:%M %p' : '%a %-d %b %-I:%M %p');
 }
 
 /** Distance from (x, y) to the segment (x1, y1)–(x2, y2). */
@@ -366,6 +522,8 @@ export function hitTest(targets, x, y) {
 }
 
 function fmtSpan(hours) {
+    if (hours > 48.5)
+        return `${+(hours / 24).toFixed(1)} days`;
     return hours >= 1.95 ? `${Math.round(hours)} h` : `${Math.round(hours * 60)} min`;
 }
 
@@ -380,12 +538,22 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
     const span = v0.spanHours * 3600000;
     const tEnd = nowMs - v0.offsetMs;
     const t0 = tEnd - span;
-    const all = (history?.readings ?? []).filter(r => r.t >= nowMs - HISTORY_HOURS * 3600000 && r.t <= nowMs + 600000);
+    // readings are sorted by time; with the archive this can be months of them
+    const allR = history?.readings ?? [];
+    let allEnd = allR.length;
+    while (allEnd > 0 && allR[allEnd - 1].t > nowMs + 600000) allEnd--;
+    const all = allEnd === allR.length ? allR : allR.slice(0, allEnd);
     // keep one reading beyond each edge so the line runs right up to the edge
-    let iFirst = all.findIndex(r => r.t >= t0);
-    if (iFirst < 0) iFirst = all.length;
-    let iLast = all.length - 1;
-    while (iLast >= 0 && all[iLast].t > tEnd) iLast--;
+    const firstAtOrAfter = ms => {                  // binary search
+        let a = 0, b = all.length;
+        while (a < b) {
+            const m = (a + b) >> 1;
+            if (all[m].t < ms) a = m + 1; else b = m;
+        }
+        return a;
+    };
+    const iFirst = firstAtOrAfter(t0);
+    const iLast = firstAtOrAfter(tEnd + 1) - 1;
     const readings = all.slice(Math.max(0, iFirst - 1), Math.min(all.length, iLast + 2));
     const visible = all.slice(iFirst, iLast + 1);
     const treatments = (history?.treatments ?? []).filter(t => t.t >= t0 && t.t <= tEnd + (v0.offsetMs ? 0 : 3600000));
@@ -445,13 +613,14 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
 
     // x grid: local-time marks on a 12 h clock, day name at midnight
     const pxPerMin = pw / (span / 60000);
-    const stepMin = [15, 30, 60, 120, 180, 360, 720, 1440].find(m => m * pxPerMin >= fs * 5.5) ?? 1440;
+    const stepMin = [15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080].find(m => m * pxPerMin >= fs * 5.5) ?? 10080;
+    const days = stepMin >= 1440;
     let dt = GLib.DateTime.new_from_unix_local(Math.floor(t0 / 1000));
     dt = dt.add_seconds(-dt.get_seconds()).add_minutes(-(dt.get_minute() % 15));
     const minuteOfDay = d => d.get_hour() * 60 + d.get_minute();
-    while (minuteOfDay(dt) % stepMin !== 0 || dt.to_unix() * 1000 < t0)
+    while ((days ? minuteOfDay(dt) !== 0 : minuteOfDay(dt) % stepMin !== 0) || dt.to_unix() * 1000 < t0)
         dt = dt.add_minutes(15);
-    for (; dt.to_unix() * 1000 <= tEnd; dt = dt.add_minutes(stepMin)) {
+    for (; dt.to_unix() * 1000 <= tEnd; dt = days ? dt.add_days(stepMin / 1440) : dt.add_minutes(stepMin)) {
         const x = Math.round(X(dt.to_unix() * 1000)) + 0.5;
         const midnight = minuteOfDay(dt) === 0;
         cr.setSourceRGBA(1, 1, 1, midnight ? 0.18 : 0.07);
@@ -459,7 +628,8 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
         cr.lineTo(x, padT + ph);
         cr.stroke();
         cr.setSourceRGBA(1, 1, 1, midnight ? 0.8 : 0.55);
-        const label = midnight ? dt.format('%a') : dt.format(stepMin < 60 ? '%-I:%M %p' : '%-I %p');
+        const label = days ? dt.format(stepMin >= 4320 ? '%-d %b' : '%a %-d')
+            : midnight ? dt.format(span > 2.1 * 86400000 ? '%a %-d' : '%a') : dt.format(stepMin < 60 ? '%-I:%M %p' : '%-I %p');
         if (x - padL > fs * 1.2 && padL + pw - x > fs * 1.2)
             text(cr, label, x, padT + ph + fs * 1.3, 'center');
     }
@@ -618,10 +788,10 @@ export function drawGraph(cr, w, h, history, opts, nowMs = Date.now(), view = nu
         leftEnd = padL + textWidth(cr, head) + fs + textWidth(cr, `at ${fmtTime12(last.t)}`);
     } else {
         cr.setSourceRGBA(1, 1, 1, 0.6);
-        text(cr, 'No readings in the last 48 hours yet', padL + pw / 2, padT + ph / 2, 'center');
+        text(cr, 'No readings yet', padL + pw / 2, padT + ph / 2, 'center');
     }
     cr.setSourceRGBA(1, 1, 1, 0.45);
-    const where = v0.offsetMs > 60000 ? ` to ${fmtTime12(tEnd)}` : '';
+    const where = v0.offsetMs > 60000 ? ` to ${fmtWhen(tEnd, nowMs)}` : '';
     const spanText = `${fmtSpan(v0.spanHours)}${where} · ${unitLabel(opts.units)}`;
     text(cr, spanText, w - padR, fs * 1.35, 'right');
 

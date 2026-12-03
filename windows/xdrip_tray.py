@@ -17,6 +17,7 @@ Not a medical device. Rely on xDrip+ for alarms.
 
 import base64
 import gzip
+import datetime
 import json
 import os
 import queue
@@ -35,7 +36,7 @@ import xdrip_gnome_collector as col      # noqa: E402  (shared with the GNOME ex
 import graph                              # noqa: E402
 
 APP_NAME = "xDrip+ Tray"
-VERSION = "1.2.8"
+VERSION = "1.2.9"
 KEYRING_SERVICE = "xdrip-topbar"
 KEYRING_USER = "sync-key"
 KEYRING_NS_USER = "nightscout-secret"      # Nightscout access token or API secret (added in 1.1.0)
@@ -687,13 +688,103 @@ class Widget:
         self.top.destroy()
 
 
+class ArchiveCache:
+    """Older history for the graph: <data folder>/archive/YYYY-MM.jsonl ("Keep every reading", or
+    xdrip_db_import.py), read only for the months the graph scrolls back to."""
+
+    def __init__(self):
+        self.dir, self.files, self.months, self.version = None, [], {}, 0
+        self._key, self._merged = None, None
+
+    def scan(self, data_dir):
+        d = os.path.join(data_dir, "archive")
+        if d != self.dir:
+            self.dir, self.months = d, {}
+            self.version += 1
+        try:
+            self.files = sorted(f[:7] for f in os.listdir(d)
+                                if len(f) == 13 and f.endswith(".jsonl") and f[4] == "-" and f[:4].isdigit())
+        except OSError:
+            self.files = []
+
+    def reach_ms(self, now_ms):
+        if not self.files:
+            return graph.HISTORY_HOURS * 3600000
+        first = datetime.datetime(int(self.files[0][:4]), int(self.files[0][5:7]), 1).timestamp() * 1000
+        return max(graph.HISTORY_HOURS * 3600000, now_ms - first)
+
+    def ensure(self, t0, t1):
+        if not self.files or t0 > time.time() * 1000 - (graph.HISTORY_HOURS - 1) * 3600000:
+            return
+        d = datetime.datetime.fromtimestamp((t0 - 3600000) / 1000).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        while d.timestamp() * 1000 <= t1 + 3600000:
+            ym = d.strftime("%Y-%m")
+            if ym in self.files and ym not in self.months:
+                self.months[ym] = self._read(ym)
+                self.version += 1
+            d = (d + datetime.timedelta(days=32)).replace(day=1)
+
+    def _read(self, ym):
+        readings, treatments, tests = {}, {}, {}
+        try:
+            with open(os.path.join(self.dir, ym + ".jsonl"), encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        o = json.loads(line)
+                        kind, t = o.pop("type"), int(o["t"])
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue                    # e.g. a line cut short by a power cut
+                    if kind == "reading" and "mgdl" in o:
+                        readings[t] = o
+                    elif kind == "bloodtest" and "mgdl" in o:
+                        tests[t] = o
+                    elif kind == "treatment" and o.get("id"):
+                        treatments[o["id"]] = o
+                    elif kind == "treatment-deleted" and o.get("id"):
+                        treatments[o["id"]] = None
+        except OSError:
+            pass
+        return readings, treatments, tests
+
+    def merged(self, hist):
+        """The live 48 hours plus the loaded archive months (the live data wins), sorted by time."""
+        if not self.months:
+            return hist
+        key = (self.version, len(hist["readings"]), hist["readings"][-1]["t"] if hist["readings"] else 0,
+               len(hist["treatments"]))
+        if key == self._key:
+            return self._merged
+        readings, treatments, tests = {}, {}, {}
+        for ym in sorted(self.months):
+            r, tr, b = self.months[ym]
+            readings.update(r)
+            tests.update(b)
+            for tid, v in tr.items():
+                if v is None:
+                    treatments.pop(tid, None)
+                else:
+                    treatments[tid] = v
+        readings.update({r["t"]: r for r in hist["readings"]})
+        tests.update({b["t"]: b for b in hist["bloodtests"]})
+        treatments.update({t["id"]: t for t in hist["treatments"]})
+        by_t = lambda x: x["t"]
+        self._merged = {"readings": sorted(readings.values(), key=by_t),
+                        "treatments": sorted(treatments.values(), key=by_t),
+                        "bloodtests": sorted(tests.values(), key=by_t)}
+        self._key = key
+        return self._merged
+
+
 class GraphWindow:
     def __init__(self, app):
         tk = app.tk
         self.app = app
+        self.archive = ArchiveCache()                   # scroll back past 48 hours
+        self.archive.scan(app.settings.data_dir())
+        graph.set_reach(self.archive.reach_ms(time.time() * 1000))
         app.view = {"span_hours": float(app.settings["graph_hours"]), "offset_ms": 0}
         self.top = tk.Toplevel(app.root)
-        self.top.title("xDrip+ — last 48 hours")
+        self.top.title("xDrip+ — history")
         self.top.configure(bg="#1c1c1f")
         self.top.minsize(320, 160)
         try:
@@ -786,9 +877,13 @@ class GraphWindow:
         if w < 20 or h < 20:
             return
         _, hist, _ = self.app.collector.snapshot()
+        now = time.time() * 1000
+        v = graph.clamp_view(self.app.view["span_hours"], self.app.view["offset_ms"])
+        self.archive.ensure(now - v["offset_ms"] - v["span_hours"] * 3600000, now - v["offset_ms"])
+        hist = self.archive.merged(hist)
         out = {}
         opts = dict(self.app.settings.graph_opts(), selected=self.selected, status=self.app.status_info())
-        img = graph.draw_graph(w, h, hist, opts, time.time() * 1000, self.app.view, out=out)
+        img = graph.draw_graph(w, h, hist, opts, now, self.app.view, out=out)
         if self.selected == "status":                    # the clicked dot: keep its text current
             self.selected_label = opts["status"]["text"]
         self.targets = out.get("targets", [])

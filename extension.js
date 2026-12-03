@@ -20,7 +20,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {
     arrowFor, mmolOf, rangeOf, dataDir, graphOptions, readJsonAsync, drawGraph, fmtMinutesAgo, fmtTime12,
-    zoomView, panView, fmtGlucose, panViewPixels, hitTest, statusInfo,
+    zoomView, panView, fmtGlucose, panViewPixels, hitTest, statusInfo, ArchiveCache, setReach,
 } from './common.js';
 import {lookupKey, lookupNsSecret} from './secret.js';
 
@@ -235,6 +235,7 @@ class XdripIndicator extends PanelMenu.Button {
         const col = new St.BoxLayout({vertical: true, x_expand: true});
 
         this._view = {spanHours: this._settings.get_double('graph-hours'), offsetMs: 0};
+        this._archive = new ArchiveCache();     // older history: scroll back past 48 hours
         this._area = new St.DrawingArea({
             width: this._settings.get_int('dropdown-width'),
             height: this._settings.get_int('dropdown-height'),
@@ -244,9 +245,12 @@ class XdripIndicator extends PanelMenu.Button {
             const cr = area.get_context();
             const [w, h] = area.get_surface_size();
             try {
-                const res = drawGraph(cr, w, h, this._history,
+                const now = Date.now();
+                const tEnd = now - this._view.offsetMs;
+                this._archive.ensure(tEnd - this._view.spanHours * 3600000, tEnd, () => this._area?.queue_repaint());
+                const res = drawGraph(cr, w, h, this._archive.merged(this._history),
                     {...graphOptions(this._settings), selected: this._selected, status: this._status},
-                    Date.now(), this._view);
+                    now, this._view);
                 this._targets = res.targets;
             } catch (e) {
                 logError(e, 'xdrip-topbar: graph');
@@ -334,6 +338,8 @@ class XdripIndicator extends PanelMenu.Button {
 
         this._menuOpenId = this.menu.connect('open-state-changed', (m, open) => {
             if (open) {
+                this._archive.scan(dataDir(this._settings));
+                setReach(this._archive.reachMs());
                 this._view = {spanHours: this._settings.get_double('graph-hours'), offsetMs: 0};
                 this._select(null);
                 this._loadLatest();
