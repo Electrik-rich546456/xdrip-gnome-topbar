@@ -36,7 +36,7 @@ import xdrip_gnome_collector as col      # noqa: E402  (shared with the GNOME ex
 import graph                              # noqa: E402
 
 APP_NAME = "xDrip+ Tray"
-VERSION = "1.2.10"
+VERSION = "1.2.11"
 KEYRING_SERVICE = "xdrip-topbar"
 KEYRING_USER = "sync-key"
 KEYRING_NS_USER = "nightscout-secret"      # Nightscout access token or API secret (added in 1.1.0)
@@ -73,6 +73,7 @@ DEFAULTS = {
     "graph_line_color": "#e0e0e0",
     "graph_show_dots": False,
     "graph_gap_minutes": 15,
+    "graph_max_hours": 48,                 # widest view; scrolling out further moves back in time
     "request_backfill": False,             # active only: ask the phone for missed readings ("bfr")
     "keep_all_history": False,             # also archive/YYYY-MM.jsonl: every reading, never pruned
     "graph_fill_gaps": False,              # bridge gaps in the readings with a straight line
@@ -122,6 +123,7 @@ class Settings:
         return os.path.expanduser(self["data_dir"]) or os.path.join(_localdata(), "xdrip-topbar")
 
     def graph_opts(self):
+        graph.set_max_span(self["graph_max_hours"])
         return {"low": float(self["low_mmol"]), "high": float(self["high_mmol"]),
                 "colors": {"low": self["value_color_low"], "in": self["value_color_in"],
                            "high": self["value_color_high"]},
@@ -813,7 +815,8 @@ class GraphWindow:
         self.canvas.bind("<Shift-MouseWheel>", lambda e: self._wheel(e, shift=True))
         self.canvas.bind("<Button-4>", lambda e: self._wheel(e, delta=120))   # Linux (testing)
         self.canvas.bind("<Button-5>", lambda e: self._wheel(e, delta=-120))
-        self.canvas.bind("<Button-2>", lambda e: app.set_view({"span_hours": 48.0, "offset_ms": 0}))
+        self.canvas.bind("<Button-2>", lambda e: app.set_view({"span_hours": float(app.settings["graph_max_hours"]),
+                                                               "offset_ms": 0}))
         # left button: drag to move through time, or click an item to see its exact time
         self.canvas.bind("<ButtonPress-1>", self._press)
         self.canvas.bind("<B1-Motion>", self._motion)
@@ -1051,8 +1054,10 @@ class SettingsWindow:
                     "graph_fill_gaps", 7)
         ttk.Label(g, text="Gap line colour").grid(row=8, column=0, sticky="w")
         self._color(g, "graph_gap_color", 8, 1)
-        ttk.Button(g, text="Reset zoom to 48 hours",
-                   command=lambda: app.set_view({"span_hours": 48.0, "offset_ms": 0})).grid(row=9, column=0, sticky="w", pady=8)
+        self._spin(g, "Widest view in hours (scroll out further to go back in time)", "graph_max_hours", 9, 6, 336, 6)
+        ttk.Button(g, text="Show the latest",
+                   command=lambda: app.set_view({"span_hours": float(s["graph_max_hours"]), "offset_ms": 0})
+                   ).grid(row=9, column=2, sticky="e", pady=8)
         ttk.Label(g, text="Details of a clicked item").grid(row=10, column=0, sticky="w")
         info = tk.StringVar(value="Small popup next to it" if s["graph_event_info"] != "status" else "In the line at the bottom")
         icb = ttk.Combobox(g, textvariable=info, values=["Small popup next to it", "In the line at the bottom"],

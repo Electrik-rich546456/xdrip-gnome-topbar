@@ -159,7 +159,16 @@ def _layout(w, h):
     return fs, pad_l, pad_r, pad_t, pad_b, max(10, w - pad_l - pad_r), max(10, h - pad_t - pad_b)
 
 
-MAX_SPAN_HOURS = HISTORY_HOURS        # widest view: 48 h (older history is reached by scrolling)
+MAX_SPAN_HOURS = HISTORY_HOURS        # widest view (setting "Widest view", default 48 h); scrolling out
+                                      # further moves back in time
+
+
+def set_max_span(hours):
+    global MAX_SPAN_HOURS
+    try:
+        MAX_SPAN_HOURS = max(2.0, float(hours))
+    except (TypeError, ValueError):
+        MAX_SPAN_HOURS = HISTORY_HOURS
 _reach_ms = HISTORY_HOURS * 3600000     # how far back the graph may go (48 h, or the archive's reach)
 
 
@@ -169,7 +178,7 @@ def set_reach(ms):
 
 
 def clamp_view(span_hours, offset_ms):
-    span = max(MIN_SPAN_HOURS, min(MAX_SPAN_HOURS, _reach_ms / 3600000, span_hours))
+    span = max(MIN_SPAN_HOURS, min(MAX_SPAN_HOURS, max(HISTORY_HOURS, _reach_ms / 3600000), span_hours))
     max_off = max(0, _reach_ms - span * 3600000)
     return {"span_hours": span, "offset_ms": max(0, min(max_off, offset_ms))}
 
@@ -177,7 +186,7 @@ def clamp_view(span_hours, offset_ms):
 def zoom_view(view, w, h, mouse_x, factor):
     """factor < 1 zooms in. Showing 'now' stays live; otherwise zooms around the pointer.
     Zoomed right out, scrolling further "out" moves back through the history (the archive)."""
-    if factor > 1 and view["span_hours"] >= min(MAX_SPAN_HOURS, _reach_ms / 3600000) - 1e-6:
+    if factor > 1 and view["span_hours"] >= min(MAX_SPAN_HOURS, max(HISTORY_HOURS, _reach_ms / 3600000)) - 1e-6:
         return pan_view(view, 0.15 * math.log(factor) / math.log(1.2))
     if view["offset_ms"] < 1000:
         return clamp_view(view["span_hours"] * factor, 0)

@@ -65,6 +65,7 @@ export function dataDir(settings) {
 
 /** Colours and limits the graph needs, read from settings. */
 export function graphOptions(settings) {
+    setMaxSpan(settings.get_int('graph-max-hours'));
     return {
         low: settings.get_double('low-mmol'),
         high: settings.get_double('high-mmol'),
@@ -419,7 +420,14 @@ function fmtUnits(n) {
 
 // ---------------------------------------------------------------- zoom / pan
 export const MIN_SPAN_HOURS = 1;
-export const MAX_SPAN_HOURS = HISTORY_HOURS;  // widest view: 48 h (older history is reached by scrolling)
+// widest view (Settings › History, default 48 h); scrolling out further moves back in time
+let maxSpanHours = HISTORY_HOURS;
+export function setMaxSpan(hours) {
+    maxSpanHours = Math.max(2, Number(hours) || HISTORY_HOURS);
+}
+export function getMaxSpan() {
+    return maxSpanHours;
+}
 
 // How far back the graph may go: 48 h (history.json), or as far as the archive reaches.
 let reachMs = HISTORY_HOURS * 3600000;
@@ -438,7 +446,7 @@ function layout(w, h) {
 
 function clampView(spanHours, offsetMs) {
     const reachH = reachMs / 3600000;
-    const span = Math.max(MIN_SPAN_HOURS, Math.min(Math.min(MAX_SPAN_HOURS, reachH), spanHours));
+    const span = Math.max(MIN_SPAN_HOURS, Math.min(Math.min(maxSpanHours, Math.max(HISTORY_HOURS, reachH)), spanHours));
     const maxOffset = Math.max(0, reachMs - span * 3600000);
     return {spanHours: span, offsetMs: Math.max(0, Math.min(maxOffset, offsetMs))};
 }
@@ -449,7 +457,7 @@ function clampView(spanHours, offsetMs) {
  */
 export function zoomView(view, w, h, mouseX, factor) {
     // zoomed right out: scrolling further "out" moves back through the history (the archive)
-    if (factor > 1 && view.spanHours >= Math.min(MAX_SPAN_HOURS, reachMs / 3600000) - 1e-6)
+    if (factor > 1 && view.spanHours >= Math.min(maxSpanHours, Math.max(HISTORY_HOURS, reachMs / 3600000)) - 1e-6)
         return panView(view, 0.15 * Math.log(factor) / Math.log(1.2));
     if (view.offsetMs < 1000)                                       // showing "now": stay live
         return clampView(view.spanHours * factor, 0);

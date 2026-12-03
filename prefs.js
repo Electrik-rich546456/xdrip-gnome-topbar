@@ -597,6 +597,16 @@ export default class XdripTopbarPrefs extends ExtensionPreferences {
         look.add(dots);
         page.add(look);
 
+        // --- how far the graph zooms out
+        const range = new Adw.PreferencesGroup({
+            title: 'Zoom',
+            description: 'Zoom out with the mouse wheel up to this many hours. With an archive (Keep every ' +
+                'reading, or an imported phone database), scrolling further out moves back through the ' +
+                'history; scroll the other way to zoom in on any moment. Middle click shows the latest again.',
+        });
+        range.add(spinRow(s, 'graph-max-hours', 'Widest view (hours)', null, 6, 336, 6, 0));
+        page.add(range);
+
         // --- gaps in the readings
         const gaps = new Adw.PreferencesGroup({
             title: 'Gaps',

@@ -105,6 +105,11 @@
     <key name="keep-all-history" type="b"><default>false</default><summary>Also keep every reading, treatment and finger-stick in monthly archive files (never pruned)</summary></key>
     <key name="graph-fill-gaps" type="b"><default>false</default><summary>Bridge gaps in the readings with a line in the gap colour</summary></key>
     <key name="graph-gap-color" type="s"><default>'#b05cff'</default><summary>Colour of the line that bridges a gap</summary></key>
+    <key name="graph-max-hours" type="i">
+      <range min="6" max="336"/>
+      <default>48</default>
+      <summary>Widest view of the graph in hours; scrolling out further moves back in time</summary>
+    </key>
     <key name="graph-hours" type="d">
       <range min="1" max="336"/>
       <default>48</default>
