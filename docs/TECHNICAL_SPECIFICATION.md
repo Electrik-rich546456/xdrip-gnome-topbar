@@ -244,3 +244,71 @@ writers: the collector and the import tool.
   never change.
 - `latest.json` / `history.json` keep `version: 1` and only gain fields. Archive lines only gain
   fields or types; readers ignore what they don't know.
+
+## 11. Exact details (for rebuilding or porting)
+
+**Trend arrow from slope.** This is xDrip+'s `BgReading.getSlopeOrdinal()`. The slope is in mg/dL
+per minute, = `calculated_value_slope` × 60000.
+
+| Slope | Ordinal | Name | Arrow |
+|---|---|---|---|
+| hidden slope | 0 | NONE | (none) |
+| ≤ −3.5 | 7 | DoubleDown | ⇊ |
+| ≤ −2 | 6 | SingleDown | ↓ |
+| ≤ −1 | 5 | FortyFiveDown | ↘ |
+| ≤ 1 | 4 | Flat | → |
+| ≤ 2 | 3 | FortyFiveUp | ↗ |
+| ≤ 3.5 | 2 | SingleUp | ↑ |
+| > 3.5 | 1 | DoubleUp | ⇈ |
+
+Conversion: 1 mmol/L = **18.0182** mg/dL. Values are rounded: mg/dL to 0.1, mmol/L to 0.01.
+
+**Nightscout readings.**
+- `sgv` below 39 is a sensor error code and is skipped.
+- Slope = `delta` / 5.
+- `direction` is used if it is one of the seven names. Otherwise it is worked out from the slope,
+  or set to `NotComputable`.
+- **Treatments:** `insulin` / `carbs` > 0. The time comes from `mills`, `date` or `created_at`.
+  The id comes from `_id`, or `identifier`, or else `time|insulin|carbs`.
+
+**xDrip+ settings QR code** (`syncKeyFromQrText`). The text starts with either:
+- `xdpref:`: URL-safe base64 → **zlib** → JSON of preferences, or
+- `xdp2:`: URL-safe base64 → **gzip** → a big-endian record: an int16 count, then for each entry
+  int16 key-length, key, int16 value-length, value.
+
+The sync key is the preference `custom_sync_key`. Only the QR code from xDrip+'s
+"security key settings only" option contains it.
+
+**Top-bar text:** `<value> <arrow> <age>`.
+- **Value:** mmol/L to 1 decimal place, or mg/dL as a whole number.
+- **Age:** `now` (under 1 min), `<m>m`, `<h>h`, `<d>d`.
+
+**Graph layout** (`drawGraph`, in pixels, where `fs` = font size):
+- `fs` = clamp(h / 22, 9, 12)
+- padding: left = ⌈2.4·fs⌉, right = 8, top = ⌈2.0·fs⌉, bottom = ⌈1.9·fs⌉
+- background RGB(0.11, 0.11, 0.12)
+- target band: green at 9 % opacity, with dashed limit lines
+- grid: white at 7 % opacity, 18 % at midnight
+
+**Colours not set in the settings:**
+- insulin `#4da3ff`
+- carbs `#ffa53d`
+- status dot `#2ea043` / `#f0a020` / `#e04545`
+
+**Click popup:**
+- rounded dark box next to the item
+- flips to the other side near the edges
+- a ring marks the selected item
+
+**Windows graph:** the same constants, drawn at 2× resolution and then scaled down.
+
+## 12. Related project (not in this repository)
+`xdrip_cloud_follow_v3_2.py` is the author's separate Cloud Sync follower, kept on their own
+machine. It shares this protocol knowledge but not this code. It:
+- writes one LibreOffice spreadsheet per month (`xdrip_log_YYYY-MM.ods`) with the Log, a Data sheet
+  and charts built into the file (an overview plus 48-hour charts, using the same graph rules)
+- reads its history back from those files on start-up
+- gathers saves (at most one every 60 s by default)
+- copies an older `xdrip_log.xlsx` into monthly files once
+
+It needs only Python and `cryptography`. Its source is not kept here.

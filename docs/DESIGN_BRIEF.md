@@ -53,8 +53,8 @@ need extra accounts or servers, and should not change the user's existing setup.
 | Low / in range / high | `#ff5c5c` red / `#7ddc7d` green / `#ffb84d` orange |
 | Stale | `#8a8a8a` grey |
 | Gap line | `#b05cff` purple, straight, same width as the line |
-| Insulin | blue ▼ with units (`4U`, `4U + 9U` for doses entered together) |
-| Carbs | orange ● with grams |
+| Insulin | blue `#4da3ff` ▼ with units (`4U`, `4U + 9U` for doses entered together) |
+| Carbs | orange `#ffa53d` ● with grams |
 | Finger-stick | red dot |
 | Status dot | green connected / amber connecting / red problem, centred in the graph header |
 | Text | the system font through Pango (arrows always render); 12-hour times |
