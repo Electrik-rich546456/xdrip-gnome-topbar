@@ -181,6 +181,12 @@ The Settings window is available from the tray or widget menu.
 - **Your data:** readings stay in your data folder. Nothing is uploaded anywhere else.
 - **Your key and token:** they're only in Windows Credential Manager.
 
+## Documentation
+- [Specification](docs/SPECIFICATION.md): everything the app does, every setting and file
+- [Design brief](docs/DESIGN_BRIEF.md): what it's for and the principles behind it
+- [How xDrip+ shares data](docs/PROTOCOL.md): Cloud Sync, backfill, and what the phone's error messages mean (including "Waiting for token")
+- [Changelog](CHANGELOG.md)
+
 ## Building it yourself
 
 The `.github/workflows/windows.yml` workflow builds the .exe with PyInstaller on GitHub's Windows machines, runs the self-tests, and publishes it as a Release. To run the app from source instead:
