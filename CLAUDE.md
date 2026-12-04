@@ -31,7 +31,7 @@
 - Run `python3 collector/xdrip_gnome_collector.py --selftest`.
 - Run `python3 collector/xdrip_db_import.py --selftest`.
 - Run `glib-compile-schemas --strict --dry-run schemas`.
-- Add the release to `CHANGELOG.md`, and update `docs/SPECIFICATION.md` (settings, files, behaviour) when they change.
+- Add the release to `CHANGELOG.md`. Update `docs/SPECIFICATION.md` (settings, files, behaviour), `docs/TECHNICAL_SPECIFICATION.md` (how it works) and the requirement status in `docs/PRD.md` when they change.
 
 ## Talking to xDrip+
 - `docs/PROTOCOL.md` records what xDrip+'s source code expects. Read it before changing anything the collector sends.

@@ -134,7 +134,9 @@ dconf load /org/gnome/shell/extensions/xdrip-topbar/ < ~/.local/share/xdrip-topb
 - Don't commit your data folder or sync key anywhere public.
 
 ## Documentation
-- [Specification](docs/SPECIFICATION.md): everything the extension does, every setting and file
+- [Product requirements (PRD)](docs/PRD.md)
+- [Functional specification](docs/SPECIFICATION.md): everything the extension does, every setting and file
+- [Technical specification](docs/TECHNICAL_SPECIFICATION.md): how it is built
 - [Design brief](docs/DESIGN_BRIEF.md): what it's for and the principles behind it
 - [How xDrip+ shares data](docs/PROTOCOL.md): Cloud Sync, backfill, and what the phone's error messages mean (including "Waiting for token")
 - [Changelog](CHANGELOG.md)

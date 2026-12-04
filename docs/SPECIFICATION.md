@@ -1,10 +1,11 @@
-# xDrip+ Top Bar / xDrip+ Tray: Specification
+# xDrip+ Top Bar / xDrip+ Tray: Functional Specification
 
 This document describes **everything the software does** as of GNOME **v21** and Windows **1.2.12**:
 its parts, behaviour, settings, files, limits and the rules that protect users' data across
-updates. Background on why it is built this way is in [DESIGN_BRIEF.md](DESIGN_BRIEF.md). The
-on-the-wire details are in [PROTOCOL.md](PROTOCOL.md), and the release history is in
-[CHANGELOG.md](../CHANGELOG.md).
+updates. The requirements are in the [PRD](PRD.md), the reasons behind the design in the
+[design brief](DESIGN_BRIEF.md), how it is built in the
+[technical specification](TECHNICAL_SPECIFICATION.md), the on-the-wire details in
+[PROTOCOL.md](PROTOCOL.md), and the release history in [CHANGELOG.md](../CHANGELOG.md).
 
 ---
 
@@ -211,7 +212,7 @@ The sync key can be pasted, or read from a screenshot or photo of xDrip+'s setti
 ## 5. Files
 
 Data folder: `~/.local/share/xdrip-topbar` (GNOME) / `%LOCALAPPDATA%\xdrip-topbar` (Windows).
-The folder is created with owner-only permissions (0700).
+It sits in the user's home folder; the `archive` subfolder is created owner-only (0700).
 
 | File | Written by | Contents |
 |---|---|---|
