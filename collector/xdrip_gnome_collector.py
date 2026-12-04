@@ -67,7 +67,8 @@ SECRET_ACTIONS = {"bfb"}              # backfill link: carries a one-off key - n
 # to xDrip+'s own server and sends "bfb" = id^key over the encrypted group channel; we fetch and decrypt.
 BACKFILL_URL = "https://xdrip-plus-updates.appspot.com/joh-getsw/"
 BACKFILL_STALE_MS = 11 * 60 * 1000      # ask when the newest reading is older than this ...
-BACKFILL_EVERY_S = 10 * 60              # ... at most this often (and once after every (re)connect)
+BACKFILL_EVERY_S = 10 * 60              # ... at most this often
+BACKFILL_RECONNECT_MS = 6 * 60 * 1000   # after a (re)connect: ask if the newest reading is older than this
 BACKFILL_WAIT_S = 15 * 60               # a "bfb" link is used only this long after we asked
 BACKFILL_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_NAME = "gnome_info_collector"
@@ -294,7 +295,7 @@ def decode_message(aes_key, msg):
     ev = {"action": action, "readings": [], "bloodtests": [], "text": None, "json": None}
     if not payload:
         return ev
-    if len(payload) <= 16:                     # xDrip+ sends tiny payloads unencrypted
+    if len(payload) <= 16:                     # not encrypted (xDrip+ itself sends only empty ones)
         ev["text"] = payload.decode("utf-8", "replace")
         return ev
     plain = decrypt(aes_key, payload)
@@ -656,11 +657,16 @@ class Follower:
         if self.bfr_sent is not None and now - self.bfr_sent < BACKFILL_EVERY_S and not just_connected:
             return
         newest = int(self.latest_ts() or 0)
-        if not just_connected and newest and time.time() * 1000 - newest < BACKFILL_STALE_MS:
+        # only when a reading seems to be missing: the phone logs an error ("We do not have any more
+        # recent data to offer") each time it is asked with nothing newer to send
+        if newest and time.time() * 1000 - newest < (BACKFILL_RECONNECT_MS if just_connected else BACKFILL_STALE_MS):
             return
         if just_connected and self.bfr_sent is not None and now - self.bfr_sent < 60:
             return
-        self.send_sync(ls, "bfr", str(newest).encode() if newest else b"")
+        # like GcmActivity.sendMessage(): every non-empty payload is encrypted, even a short timestamp
+        # (the phone base64-encodes what arrives and decrypts anything longer than 16 characters;
+        # a plain timestamp gave "Couldn't decrypt payload!" on the phone)
+        self.send_sync(ls, "bfr", encrypt(self.aes_key, str(newest).encode()) if newest else b"")
         self.bfr_sent = now
         log("asked the phone for missed readings (since %s)"
             % (time.strftime("%d %b %H:%M", time.localtime(newest / 1000)) if newest else "the start"))
@@ -727,6 +733,9 @@ class Follower:
             backoff = min(backoff * 2, 180)
 
     def send_sync(self, ls, action, payload=b""):
+        """payload: the raw bytes on the wire - for xDrip+ that is always "" or encrypt(...): the phone
+        (cloud/jamcm/Pusher.java) sends Base64.decode(its payload string) and, on receiving,
+        base64-encodes the bytes and decrypts anything longer than 16 characters."""
         trans = build_transport(action, payload)
         ls.send(("%s %d\n" % (CMD_MESSAGE, len(trans))).encode() + trans)
 
@@ -1242,6 +1251,30 @@ def ns_selftest(check):
         check(json.load(fh)["reading"]["mgdl"] == 171.0, "latest.json has the newest Nightscout reading")
 
 
+def phone_receives(aes_key, wire):
+    """What xDrip+ on the phone makes of a payload we put on the wire (Pusher.getMessage() ->
+    GcmListenerSvc): base64 of the bytes; longer than 16 characters -> CipherUtils.decryptString(),
+    which gives "" (and logs "Couldn't decrypt payload!") when it fails."""
+    import base64
+    datum = base64.b64encode(wire).decode()
+    if len(datum) <= 16:
+        return datum
+    try:
+        return decrypt(aes_key, base64.b64decode(datum)).decode("utf-8")
+    except Exception:
+        return None                             # "Couldn't decrypt payload!"
+
+
+def wire_selftest(check):
+    key = os.urandom(16)
+    check(phone_receives(key, b"") == "", "to the phone: sbr (empty payload) arrives as sent")
+    rc = phone_receives(key, encrypt(key, rollcall_json("gnome_info_collector").encode()))
+    check(rc is not None and json.loads(rc)["device_name"] == "gnome_info_collector",
+          "to the phone: rlcl (roll call) decrypts on the phone")
+    check(phone_receives(key, b"1795461472187") is None,
+          "to the phone: a plain timestamp would fail to decrypt (the old bfr bug)")
+
+
 def backfill_selftest(check):
     """The phone's side faked: a bundle as xDrip+ uploads it (readings joined with ^, gzipped, AES with
     a one-off key), served by a tiny local web server; the link arrives as an encrypted "bfb"."""
@@ -1275,10 +1308,15 @@ def backfill_selftest(check):
     sent = []
     f.send_sync = lambda ls, action, payload=b"": sent.append((action, payload))
     f._maybe_ask_backfill(None, just_connected=True)
-    check(sent and sent[0][0] == "bfr" and sent[0][1] == str(now_ms - 3600000).encode() and len(sent[0][1]) <= 16,
-          "backfill: asks the phone with the newest reading's time (short, as xDrip+ expects)")
+    check(sent and sent[0][0] == "bfr" and phone_receives(group_key, sent[0][1]) == str(now_ms - 3600000),
+          "backfill: asks with the newest reading's time, encrypted as xDrip+ does (the phone can read it)")
     f._maybe_ask_backfill(None, just_connected=False)
     check(len(sent) == 1, "backfill: doesn't ask again straight away")
+    fresh = Follower("x", 0, "t", "topic", group_key, got.append, lambda **k: None, passive=False,
+                     backfill=True, latest_ts=lambda: int(time.time() * 1000) - 120000)
+    fresh.send_sync = lambda ls, action, payload=b"": sent.append((action, payload))
+    fresh._maybe_ask_backfill(None, just_connected=True)
+    check(len(sent) == 1, "backfill: up to date after a reconnect -> doesn't ask (no error on the phone)")
     f._got_backfill_link(encrypt(group_key, ("%s^%s" % (bid, one_off.hex())).encode()))
     for _ in range(50):
         if got:
@@ -1450,6 +1488,7 @@ def selftest():
     store2 = Store(folder, False, None)
     check(len(store2.readings) == 3 and len(store2.treatments) == 2, "history survives a restart")
     archive_selftest(check)
+    wire_selftest(check)
     backfill_selftest(check)
     ns_selftest(check)
     if fcntl is None:                                    # Windows: single in-process collector, no takeover
