@@ -182,7 +182,9 @@ The Settings window is available from the tray or widget menu.
 - **Your key and token:** they're only in Windows Credential Manager.
 
 ## Documentation
-- [Specification](docs/SPECIFICATION.md): everything the app does, every setting and file
+- [Product requirements (PRD)](docs/PRD.md)
+- [Functional specification](docs/SPECIFICATION.md): everything the app does, every setting and file
+- [Technical specification](docs/TECHNICAL_SPECIFICATION.md): how it is built
 - [Design brief](docs/DESIGN_BRIEF.md): what it's for and the principles behind it
 - [How xDrip+ shares data](docs/PROTOCOL.md): Cloud Sync, backfill, and what the phone's error messages mean (including "Waiting for token")
 - [Changelog](CHANGELOG.md)

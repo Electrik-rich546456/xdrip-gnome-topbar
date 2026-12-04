@@ -35,7 +35,7 @@ need extra accounts or servers, and should not change the user's existing setup.
    already has.
 5. **Private by design.**
    - Secrets live in the system keyring or Credential Manager.
-   - Data stays in a local folder with owner-only permissions.
+   - Data stays in a local folder inside the user's home folder.
    - Nothing is collected, and there are no third-party services beyond the ones xDrip+ itself uses.
 6. **Familiar.** The graph borrows the xDrip+ main screen: a dark background, the target band, a
    range-coloured line, blue ▼ insulin, orange ● carbs, red finger-sticks and a 12-hour clock.
