@@ -133,6 +133,12 @@ dconf load /org/gnome/shell/extensions/xdrip-topbar/ < ~/.local/share/xdrip-topb
 - In passive mode, nothing is ever sent to the xDrip+ group.
 - Don't commit your data folder or sync key anywhere public.
 
+## Documentation
+- [Specification](docs/SPECIFICATION.md): everything the extension does, every setting and file
+- [Design brief](docs/DESIGN_BRIEF.md): what it's for and the principles behind it
+- [How xDrip+ shares data](docs/PROTOCOL.md): Cloud Sync, backfill, and what the phone's error messages mean (including "Waiting for token")
+- [Changelog](CHANGELOG.md)
+
 ## Credits and licence
 
 The Cloud Sync protocol details (server, framing, encryption) come from reading the open-source xDrip+ app (GPL-3.0). This project is also GPL-3.0, so see `LICENSE`. It isn't affiliated with the xDrip+ or Nightscout projects.

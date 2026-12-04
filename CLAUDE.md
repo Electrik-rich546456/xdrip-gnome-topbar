@@ -29,7 +29,17 @@
 - Increase `"version"` in `metadata.json`. On `main`, `.github/workflows/gnome-release.yml` then publishes the GitHub Release `gnome-v<version>` with `xdrip-topbar-gnome.zip` (never `--latest`, so the newest Windows release stays "Latest"). An existing release is never replaced, because that would reset its download count.
 - Download badges count one file each: `xdrip-topbar-gnome.zip` on `main` and `xDripTray.exe` on `windows`. Keep those file names.
 - Run `python3 collector/xdrip_gnome_collector.py --selftest`.
+- Run `python3 collector/xdrip_db_import.py --selftest`.
 - Run `glib-compile-schemas --strict --dry-run schemas`.
+- Add the release to `CHANGELOG.md`, and update `docs/SPECIFICATION.md` (settings, files, behaviour) when they change.
+
+## Talking to xDrip+
+- `docs/PROTOCOL.md` records what xDrip+'s source code expects. Read it before changing anything the collector sends.
+- Never send a plain-text payload: every non-empty payload must be `encrypt(aes_key, ...)`. The self-test's `phone_receives()` checks this.
+- Passive mode sends nothing. Never log or store `bfb` contents.
+
+## Docs shared by both branches
+`docs/` (except `docs/screenshots`) and `CHANGELOG.md` are the same on `main` and `windows`. Bring them across together with the collector and GNOME files.
 
 ## Never commit
 Sync keys, `latest.json`, `history.json`, `collector.log`, `.collector_token`, or any user data.
